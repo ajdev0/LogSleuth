@@ -30,3 +30,22 @@ def test_limit_is_capped(client):
 def test_runs_show_pii_counts(client):
     run = client.get("/runs").json()[0]
     assert run["run_id"] == "run1" and run["pii_counts"] == {"email": 3}
+
+def test_trace(client):
+    r = client.get("/trace/r-1")
+    assert r.status_code == 200
+    assert len(r.json()) == 2
+
+
+def test_trace_unknown_id_is_404(client):
+    assert client.get("/trace/r-nope").status_code == 404
+
+
+def test_trace_rejects_unsafe_ids(client):
+    assert client.get("/trace/bad%20id!").status_code == 422
+
+
+def test_issues(client):
+    issues = client.get("/issues").json()
+    assert issues[0]["template"] == "DB timeout"
+    assert issues[0]["services"] == ["api"]

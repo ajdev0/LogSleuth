@@ -67,3 +67,18 @@ def issues(limit: int = 10):
         last = f"{i.last_seen:%H:%M:%S}" if i.last_seen else "--:--:--"
         typer.echo(f"{i.count:>6}  {i.level:<5} last {last}  "
                    f"[{', '.join(sorted(i.services))}]  {i.template}")
+
+@app.command()
+def trace(request_id: str):
+    """Show one request's journey across services, with timing."""
+    con = store.connect(read_only=True)
+    rows = store.trace(con, request_id)
+    if not rows:
+        typer.echo(f"No lines found for {request_id}")
+        raise typer.Exit(1)
+    start = rows[0][0]
+    for ts, svc, lvl, msg in rows:
+        # Time since the first line: shows where a request spent its time.
+        offset = f"+{(ts - start).total_seconds() * 1000:.0f}ms" if ts and start else "?"
+        typer.echo(f"{offset:>8}  {svc or '?':<13} {lvl or '?':<5} {msg}")
+                   

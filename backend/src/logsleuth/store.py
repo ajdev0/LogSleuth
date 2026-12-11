@@ -100,3 +100,9 @@ def rows_for_issues(con, levels=("ERROR", "WARN", "FATAL")):
     return con.execute(
         f"SELECT ts, service, level, message FROM logs "
         f"WHERE level IN ({placeholders}) ORDER BY ts", list(levels)).fetchall()
+
+def trace(con, request_id: str):
+    """Every line for one request, across all services, in time order."""
+    return con.execute(
+        "SELECT ts, service, level, message FROM logs "
+        "WHERE request_id = ? ORDER BY ts, service", [request_id]).fetchall()

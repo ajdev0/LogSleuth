@@ -3,15 +3,17 @@
 The API is read-only for now: data enters only through `logsleuth ingest`,
 which redacts before storing. An upload endpoint will come with authentication.
 """
+
 from collections.abc import Iterator
 from datetime import datetime
 from typing import Annotated
 
 import duckdb
-from fastapi import Depends, FastAPI, Query
+from fastapi import Depends, FastAPI, HTTPException, Path, Query
 from pydantic import BaseModel
 
 from logsleuth import store
+from logsleuth.issues import build_issues
 
 app = FastAPI(title="LogSleuth", version="0.1.0")
 
@@ -74,3 +76,33 @@ def logs(con: Con, q: str | None = None, service: str | None = None,
 def runs(con: Con, limit: Annotated[int, Query(ge=1, le=100)] = 20):
     """List recent ingest runs with counts of what was redacted."""
     return store.list_runs(con, limit)
+
+class IssueOut(BaseModel):
+    """One distinct problem, as shown in the Issues list."""
+    template: str
+    level: str
+    count: int
+    services: list[str]
+    first_seen: datetime | None
+    last_seen: datetime | None
+    sample: str
+
+
+@app.get("/issues", response_model=list[IssueOut])
+def issues(con: Con, limit: Annotated[int, Query(ge=1, le=200)] = 50):
+    """Distinct warning-and-above problems, biggest first."""
+    return [IssueOut(template=i.template, level=i.level, count=i.count,
+                     services=sorted(i.services), first_seen=i.first_seen,
+                     last_seen=i.last_seen, sample=i.sample)
+            for i in build_issues(store.rows_for_issues(con))[:limit]]
+
+
+@app.get("/trace/{request_id}", response_model=list[LogLine])
+def trace(con: Con,
+          # Only safe ID characters: rejects junk before it reaches the database.
+          request_id: Annotated[str, Path(pattern=r"^[\w-]{1,64}$")]):
+    """Every line for one request across all services, in time order."""
+    rows = store.trace(con, request_id)
+    if not rows:
+        raise HTTPException(status_code=404, detail="No lines for this request ID")
+    return [LogLine(ts=r[0], service=r[1], level=r[2], message=r[3]) for r in rows]
