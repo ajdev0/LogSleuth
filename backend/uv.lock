@@ -309,13 +309,13 @@ dependencies = [
     { name = "drain3" },
     { name = "duckdb" },
     { name = "fastapi" },
+    { name = "httpx" },
     { name = "typer" },
     { name = "uvicorn", extra = ["standard"] },
 ]
 
 [package.dev-dependencies]
 dev = [
-    { name = "httpx" },
     { name = "httpx2" },
     { name = "pytest" },
     { name = "ruff" },
@@ -326,13 +326,13 @@ requires-dist = [
     { name = "drain3", specifier = ">=0.9.11" },
     { name = "duckdb", specifier = ">=2.0.1" },
     { name = "fastapi", specifier = ">=0.167.0" },
+    { name = "httpx", specifier = ">=0.29.0" },
     { name = "typer", specifier = ">=0.29.3" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.56.0" },
 ]
 
 [package.metadata.requires-dev]
 dev = [
-    { name = "httpx", specifier = ">=0.29.0" },
     { name = "httpx2", specifier = ">=2.18.1" },
     { name = "pytest", specifier = ">=9.2.0" },
     { name = "ruff", specifier = ">=0.17.7" },

@@ -35,6 +35,9 @@ class Issue:
     first_seen: datetime | None = None
     last_seen: datetime | None = None
     sample: str = ""  # one real (redacted) line, to show users an example
+    # First two and last occurrence: compact evidence for the AI to reason about.
+    examples: list[tuple] = field(default_factory=list)
+    last_example: tuple | None = None
 
 
 def build_issues(rows: Iterable[tuple]) -> list[Issue]:
@@ -43,7 +46,8 @@ def build_issues(rows: Iterable[tuple]) -> list[Issue]:
     miner = TemplateMiner(config=TemplateMinerConfig())
     issues: dict[tuple[int, str], Issue] = {}
 
-    for ts, service, level, message in rows:
+    for row in rows:
+        ts, service, level, message = row
         cluster_id = miner.add_log_message(normalize(message))["cluster_id"]
         # Same template at different levels (WARN vs ERROR) = separate issues.
         issue = issues.setdefault((cluster_id, level),
@@ -54,6 +58,9 @@ def build_issues(rows: Iterable[tuple]) -> list[Issue]:
         if ts:
             issue.first_seen = min(issue.first_seen or ts, ts)
             issue.last_seen = max(issue.last_seen or ts, ts)
+        if len(issue.examples) < 2:
+            issue.examples.append(tuple(row))
+        issue.last_example = tuple(row)
 
     # Templates can keep generalizing while lines are added, so read them at the end.
     for (cluster_id, _), issue in issues.items():

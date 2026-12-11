@@ -11,6 +11,7 @@ dependencies = [
     "drain3>=0.9.11",
     "duckdb>=2.0.1",
     "fastapi>=0.167.0",
+    "httpx>=0.29.0",
     "typer>=0.29.3",
     "uvicorn[standard]>=0.56.0",
 ]
@@ -24,7 +25,6 @@ build-backend = "uv_build"
 
 [dependency-groups]
 dev = [
-    "httpx>=0.29.0",
     "httpx2>=2.18.1",
     "pytest>=9.2.0",
     "ruff>=0.17.7",

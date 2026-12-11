@@ -10,8 +10,11 @@ from typing import Annotated
 import typer
 
 from logsleuth import store
+from logsleuth.ask import answer
+from logsleuth.guard import PromptBlocked
 from logsleuth.issues import build_issues
 from logsleuth.parser import parse_file
+from logsleuth.prompt import format_line
 from logsleuth.redactor import Redactor
 
 app = typer.Typer(help="LogSleuth: privacy-first log investigation.")
@@ -81,4 +84,17 @@ def trace(request_id: str):
         # Time since the first line: shows where a request spent its time.
         offset = f"+{(ts - start).total_seconds() * 1000:.0f}ms" if ts and start else "?"
         typer.echo(f"{offset:>8}  {svc or '?':<13} {lvl or '?':<5} {msg}")
-                   
+                
+@app.command()
+def ask(question: str):
+    """Ask a question about your logs, answered by a local LLM."""
+    con = store.connect(read_only=True)
+    try:
+        result = answer(con, question)
+    except PromptBlocked as e:
+        typer.echo(str(e))
+        raise typer.Exit(2)
+    typer.echo(result.text)
+    typer.echo("\nEvidence lines:")
+    for n, row in enumerate(result.lines, 1):
+        typer.echo(f"[{n}] {format_line(row)}")
