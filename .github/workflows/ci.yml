@@ -1,5 +1,6 @@
 name: CI
 on: [push, pull_request]
+
 jobs:
   backend:
     runs-on: ubuntu-latest
@@ -8,9 +9,30 @@ jobs:
         working-directory: backend
     steps:
       - uses: actions/checkout@v4
+      # Cache is safe: uv.lock pins exact versions; the cache only skips re-downloads.
       - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
       - run: uv sync
       - run: uv run ruff check .
       - run: uv run pytest
+      # Quality gate: fail if PII redaction recall drops below 99%.
       - run: uv run --with faker python ../demo/generate_logs.py --out ../demo/logs
       - run: uv run python benchmarks/pii.py
+
+  frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      # Cache is safe: package-lock.json pins exact versions.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      # Type-checks and bundles; fails on any TypeScript error.
+      - run: npm run build
