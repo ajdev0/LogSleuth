@@ -1,0 +1,103 @@
+"""Find sensitive values and replace them with consistent, keyed tokens."""
+from __future__ import annotations
+
+import hashlib
+import hmac
+import os
+import re
+from collections import Counter
+from collections.abc import Callable
+from dataclasses import dataclass, replace
+
+from logsleuth.parser import LogRecord
+
+
+def luhn_ok(digits: str) -> bool:
+    total = 0
+    for i, ch in enumerate(reversed(digits)):
+        d = int(ch)
+        if i % 2 == 1:
+            d *= 2
+            if d > 9:
+                d -= 9
+        total += d
+    return total % 10 == 0
+
+
+@dataclass(frozen=True)
+class Detector:
+    kind: str
+    pattern: re.Pattern
+    priority: int
+    validate: Callable[[str], bool] | None = None
+
+
+DETECTORS = [
+    Detector("jwt", re.compile(r"\beyJ[\w-]+\.[\w-]+\.[\w-]+"), 100),
+    Detector("api_key", re.compile(
+        r"\b(?:AKIA[0-9A-Z]{16}|(?:sk|pk|api|key)[_-][A-Za-z0-9_-]{16,})\b"), 90),
+    Detector("email", re.compile(r"\b[\w.+-]+@[\w-]+(?:\.[\w-]+)+\b"), 80),
+    Detector("credit_card", re.compile(r"(?<![\d+])[2-6](?:[ -]?\d){12,18}(?!\d)"), 70,
+             lambda s: luhn_ok(re.sub(r"\D", "", s))),
+    Detector("national_id", re.compile(r"(?<!\d)[12]\d{9}(?!\d)"), 65, luhn_ok),
+    Detector("ip", re.compile(
+        r"(?<![\d.])(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}"
+        r"(?:25[0-5]|2[0-4]\d|1?\d?\d)(?![\d.])"), 60),
+    Detector("phone", re.compile(
+        r"(?<![\w.-])(?:\+?\d{1,3}[ .-]?)?(?:\(\d{2,4}\)|\d{2,4})[ .-]?"
+        r"\d{3,4}[ .-]?\d{3,4}(?:\s?x\d{1,5})?(?![\w.])"), 50,
+        lambda s: len(re.sub(r"\D", "", s.split("x")[0])) >= 9),
+]
+
+
+def find_spans(text: str) -> list[tuple[int, int, str]]:
+    """All matches; when two overlap, the higher-priority detector wins."""
+    found = []
+    for det in DETECTORS:
+        for m in det.pattern.finditer(text):
+            if det.validate and not det.validate(m.group()):
+                continue
+            found.append((m.start(), m.end(), det.priority, det.kind))
+    found.sort(key=lambda s: (-s[2], s[0]))
+    chosen: list[tuple[int, int, int, str]] = []
+    for s in found:
+        if all(s[1] <= c[0] or s[0] >= c[1] for c in chosen):
+            chosen.append(s)
+    return [(s, e, k) for s, e, _, k in sorted(chosen)]
+
+
+class Redactor:
+    def __init__(self, key: bytes):
+        if len(key) < 16:
+            raise ValueError("HMAC key must be at least 16 bytes")
+        self._key = key
+        self.counts: Counter[str] = Counter()
+
+    @classmethod
+    def from_env(cls) -> Redactor:
+        key = os.environ.get("LOGSLEUTH_HMAC_KEY")
+        if not key:
+            raise RuntimeError(
+                "LOGSLEUTH_HMAC_KEY is not set. Generate one with: openssl rand -hex 32")
+        return cls(key.encode())
+
+    def token(self, kind: str, value: str) -> str:
+        if kind == "email":
+            value = value.lower()
+        digest = hmac.new(self._key, f"{kind}:{value}".encode(), hashlib.sha256)
+        return f"<{kind}:{digest.hexdigest()[:10]}>"
+
+    def redact(self, text: str, count: bool = True) -> str:
+        out, last = [], 0
+        for start, end, kind in find_spans(text):
+            out.append(text[last:start])
+            out.append(self.token(kind, text[start:end]))
+            if count:
+                self.counts[kind] += 1
+            last = end
+        out.append(text[last:])
+        return "".join(out)
+
+    def redact_record(self, rec: LogRecord) -> LogRecord:
+        return replace(rec, message=self.redact(rec.message),
+                       raw=self.redact(rec.raw, count=False))

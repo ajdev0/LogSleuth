@@ -3,3 +3,4 @@ __pycache__/
 *.duckdb
 node_modules/
 .env
+demo/logs/

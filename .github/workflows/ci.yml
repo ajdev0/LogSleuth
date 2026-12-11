@@ -12,3 +12,5 @@ jobs:
       - run: uv sync
       - run: uv run ruff check .
       - run: uv run pytest
+      - run: uv run --with faker python ../demo/generate_logs.py --out ../demo/logs
+      - run: uv run python benchmarks/pii.py
