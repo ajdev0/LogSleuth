@@ -1,11 +1,11 @@
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from logsleuth import store
 from logsleuth.parser import LogRecord
 
 
 def rec(msg, level="ERROR"):
-    ts = datetime(2026, 12, 1, 14, 30, tzinfo=timezone.utc)
+    ts = datetime(2026, 12, 1, 14, 30, tzinfo=UTC)
     return LogRecord(ts, "api", level, "r-1", msg, msg, "t.log")
 
 
