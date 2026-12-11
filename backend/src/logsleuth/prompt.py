@@ -5,7 +5,8 @@ is wrapped in tags with a random name the attacker can't guess, and the
 system prompt tells the model to treat everything inside as evidence only.
 """
 import secrets
-from datetime import timezone
+from datetime import UTC
+
 from logsleuth.issues import Issue
 
 SYSTEM = """You are LogSleuth, an assistant that finds the root cause of incidents in application logs.
@@ -15,13 +16,13 @@ Rules:
 - Answer only from the log data. If the logs don't show the answer, say so.
 - Cite the numbered lines you rely on, like [3] or [3][7].
 - Values like <email:...> were redacted on purpose. Never guess or reconstruct them.
-- Be concise: root cause first, then the chain of events, then one suggested next step."""
+- Be concise: root cause first, then the chain of events, then the user-facing impact (for example HTTP status codes), then one suggested next step."""
 
 
 def format_line(row: tuple) -> str:
     """One log row as compact text (time in UTC, service, level, message)."""
     ts, service, level, message = row
-    when = f"{ts.astimezone(timezone.utc):%H:%M:%S}" if ts else "--:--:--"
+    when = f"{ts.astimezone(UTC):%H:%M:%S}" if ts else "--:--:--"
     return f"{when} {service or '?'} {level or '?'} {message}"
 
 
