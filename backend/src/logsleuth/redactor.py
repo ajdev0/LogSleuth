@@ -1,4 +1,8 @@
-"""Find sensitive values and replace them with consistent, keyed tokens."""
+"""Find sensitive values and replace them with keyed pseudonymous tokens.
+
+Tokens are HMAC-SHA256 based: irreversible, but the same value always maps
+to the same token, so logs stay traceable without exposing personal data.
+"""
 from __future__ import annotations
 
 import hashlib
@@ -13,6 +17,7 @@ from logsleuth.parser import LogRecord
 
 
 def luhn_ok(digits: str) -> bool:
+    """Luhn checksum, used by card numbers and Saudi national IDs."""
     total = 0
     for i, ch in enumerate(reversed(digits)):
         d = int(ch)
@@ -26,9 +31,10 @@ def luhn_ok(digits: str) -> bool:
 
 @dataclass(frozen=True)
 class Detector:
+    """A regex for one kind of sensitive value, plus an optional check."""
     kind: str
     pattern: re.Pattern
-    priority: int
+    priority: int  # wins over lower-priority detectors when matches overlap
     validate: Callable[[str], bool] | None = None
 
 
@@ -37,12 +43,16 @@ DETECTORS = [
     Detector("api_key", re.compile(
         r"\b(?:AKIA[0-9A-Z]{16}|(?:sk|pk|api|key)[_-][A-Za-z0-9_-]{16,})\b"), 90),
     Detector("email", re.compile(r"\b[\w.+-]+@[\w-]+(?:\.[\w-]+)+\b"), 80),
+    # Real cards start with 2-6 (issuer prefix) and are never preceded by "+";
+    # this stops phone numbers like 001-564-217-0805 being labeled as cards.
     Detector("credit_card", re.compile(r"(?<![\d+])[2-6](?:[ -]?\d){12,18}(?!\d)"), 70,
              lambda s: luhn_ok(re.sub(r"\D", "", s))),
     Detector("national_id", re.compile(r"(?<!\d)[12]\d{9}(?!\d)"), 65, luhn_ok),
     Detector("ip", re.compile(
         r"(?<![\d.])(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}"
         r"(?:25[0-5]|2[0-4]\d|1?\d?\d)(?![\d.])"), 60),
+    # Not after "-" and at least 9 digits: keeps request IDs like r-47378190
+    # intact, otherwise request tracing across services would break.
     Detector("phone", re.compile(
         r"(?<![\w.-])(?:\+?\d{1,3}[ .-]?)?(?:\(\d{2,4}\)|\d{2,4})[ .-]?"
         r"\d{3,4}[ .-]?\d{3,4}(?:\s?x\d{1,5})?(?![\w.])"), 50,
@@ -51,7 +61,11 @@ DETECTORS = [
 
 
 def find_spans(text: str) -> list[tuple[int, int, str]]:
-    """All matches; when two overlap, the higher-priority detector wins."""
+    """Return (start, end, kind) for every sensitive value in text.
+
+    When two matches overlap (an IP can look like a phone), the
+    higher-priority detector wins, so each value gets the right label.
+    """
     found = []
     for det in DETECTORS:
         for m in det.pattern.finditer(text):
@@ -67,14 +81,20 @@ def find_spans(text: str) -> list[tuple[int, int, str]]:
 
 
 class Redactor:
+    """Replaces sensitive values with tokens and counts what it replaced."""
+
     def __init__(self, key: bytes):
         if len(key) < 16:
             raise ValueError("HMAC key must be at least 16 bytes")
         self._key = key
-        self.counts: Counter[str] = Counter()
+        self.counts: Counter[str] = Counter()  # feeds the Privacy Report
 
     @classmethod
     def from_env(cls) -> Redactor:
+        """Load the key from LOGSLEUTH_HMAC_KEY.
+
+        Fails closed: no key means no ingest, never a weak default key.
+        """
         key = os.environ.get("LOGSLEUTH_HMAC_KEY")
         if not key:
             raise RuntimeError(
@@ -82,12 +102,14 @@ class Redactor:
         return cls(key.encode())
 
     def token(self, kind: str, value: str) -> str:
+        """Same value + same key -> same token. Without the key, guesses can't be checked."""
         if kind == "email":
-            value = value.lower()
+            value = value.lower()  # Ali@Example.com and ali@example.com are one person
         digest = hmac.new(self._key, f"{kind}:{value}".encode(), hashlib.sha256)
         return f"<{kind}:{digest.hexdigest()[:10]}>"
 
     def redact(self, text: str, count: bool = True) -> str:
+        """Return text with every sensitive value swapped for its token."""
         out, last = [], 0
         for start, end, kind in find_spans(text):
             out.append(text[last:start])
@@ -99,5 +121,7 @@ class Redactor:
         return "".join(out)
 
     def redact_record(self, rec: LogRecord) -> LogRecord:
+        """Return a redacted copy; the original record is never modified."""
+        # raw contains message, so count only once to keep the report accurate.
         return replace(rec, message=self.redact(rec.message),
                        raw=self.redact(rec.raw, count=False))

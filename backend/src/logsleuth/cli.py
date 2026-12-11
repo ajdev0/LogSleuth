@@ -1,4 +1,8 @@
-"""Command-line interface: logsleuth ingest / search."""
+"""Command-line interface: `logsleuth ingest` and `logsleuth search`.
+
+A thin layer: all logic lives in parser, redactor and store, which the API
+uses too, so behavior is identical in the CLI and the web UI.
+"""
 import uuid
 from pathlib import Path
 from typing import Annotated
@@ -15,6 +19,7 @@ SKIP = {"pii_truth.jsonl"}  # the benchmark's answer key is not a log file
 
 
 def _files(paths: list[Path]):
+    """Expand folders into the log files inside them."""
     for p in paths:
         if p.is_dir():
             yield from sorted(f for f in p.rglob("*")
@@ -26,17 +31,21 @@ def _files(paths: list[Path]):
 @app.command()
 def ingest(paths: list[Path]):
     """Parse, redact and store log files or folders."""
+    # Load the key first: if it's missing we stop before reading any data.
     redactor = Redactor.from_env()
     con = store.connect()
     run_id = uuid.uuid4().hex[:12]
     files = list(_files(paths))
     total = 0
     for f in files:
+        # Lazy pipeline: parse -> redact -> insert, one record at a time.
+        # Raw data never reaches the database, and memory stays flat.
         n = store.insert_records(
             con, (redactor.redact_record(r) for r in parse_file(f)), run_id)
         typer.echo(f"{f.name}: {n} lines")
         total += n
     store.record_run(con, run_id, [f.name for f in files], total, dict(redactor.counts))
+    con.close()
     typer.echo(f"Run {run_id}: {total} lines stored. PII masked: {dict(redactor.counts)}")
 
 
@@ -44,7 +53,7 @@ def ingest(paths: list[Path]):
 def search(text: Annotated[str | None, typer.Argument()] = None,
            service: str | None = None, level: str | None = None, limit: int = 20):
     """Search stored logs."""
-    con = store.connect()
+    con = store.connect(read_only=True)
     for ts, svc, lvl, msg in store.search(con, text, service, level, limit):
         when = f"{ts:%H:%M:%S}" if ts else "--:--:--"
         typer.echo(f"{when} {svc or '?':<13} {lvl or '?':<5} {msg}")

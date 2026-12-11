@@ -1,4 +1,9 @@
-"""DuckDB storage. Only redacted records ever reach this module."""
+"""DuckDB storage.
+
+Only redacted records may reach this module: `ingest` always passes records
+through Redactor.redact_record first. All SQL uses ? placeholders, so user
+input is never executed as SQL.
+"""
 from __future__ import annotations
 
 import json
@@ -21,13 +26,24 @@ CREATE TABLE IF NOT EXISTS runs (
 """
 
 
-def connect(path: str | None = None) -> duckdb.DuckDBPyConnection:
-    con = duckdb.connect(path or os.environ.get("LOGSLEUTH_DB", "logsleuth.duckdb"))
-    con.execute(SCHEMA)
+def connect(path: str | None = None, read_only: bool = False) -> duckdb.DuckDBPyConnection:
+    """Open the database (path from LOGSLEUTH_DB by default).
+
+    Writers create the tables if missing. Read-only connections, used by
+    the API, can't run CREATE, so they skip it.
+    """
+    con = duckdb.connect(path or os.environ.get("LOGSLEUTH_DB", "logsleuth.duckdb"),
+                         read_only=read_only)
+    if not read_only:
+        con.execute(SCHEMA)
     return con
 
 
 def insert_records(con, records: Iterable[LogRecord], run_id: str, batch: int = 1000) -> int:
+    """Insert records in batches. Returns how many rows were stored.
+
+    Batching is much faster than one insert per row, and keeps memory flat.
+    """
     sql = "INSERT INTO logs VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
     n, buf = 0, []
     for r in records:
@@ -37,18 +53,20 @@ def insert_records(con, records: Iterable[LogRecord], run_id: str, batch: int = 
             con.executemany(sql, buf)
             n += len(buf)
             buf.clear()
-    if buf:
+    if buf:  # the last, partial batch; forgetting it silently loses data
         con.executemany(sql, buf)
         n += len(buf)
     return n
 
 
 def record_run(con, run_id: str, files: list[str], lines: int, counts: dict) -> None:
+    """Save a summary of one ingest run (an audit trail and Privacy Report data)."""
     con.execute("INSERT INTO runs (run_id, files, lines, pii_counts) VALUES (?, ?, ?, ?)",
                 [run_id, json.dumps(files), lines, json.dumps(counts)])
 
 
 def search(con, text=None, service=None, level=None, limit=50):
+    """Filter logs by text, service and level, newest first."""
     where, params = [], []
     if text:
         where.append("message ILIKE ?")
@@ -65,3 +83,12 @@ def search(con, text=None, service=None, level=None, limit=50):
     sql += " ORDER BY ts DESC NULLS LAST LIMIT ?"
     params.append(limit)
     return con.execute(sql, params).fetchall()
+
+
+def list_runs(con, limit: int = 20) -> list[dict]:
+    """Recent ingest runs, newest first, with counts of what was redacted."""
+    rows = con.execute(
+        "SELECT run_id, started_at, files, lines, pii_counts FROM runs "
+        "ORDER BY started_at DESC LIMIT ?", [limit]).fetchall()
+    return [{"run_id": r[0], "started_at": r[1], "files": json.loads(r[2]),
+             "lines": r[3], "pii_counts": json.loads(r[4])} for r in rows]
