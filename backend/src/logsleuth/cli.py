@@ -10,6 +10,7 @@ from typing import Annotated
 import typer
 
 from logsleuth import store
+from logsleuth.issues import build_issues
 from logsleuth.parser import parse_file
 from logsleuth.redactor import Redactor
 
@@ -57,3 +58,12 @@ def search(text: Annotated[str | None, typer.Argument()] = None,
     for ts, svc, lvl, msg in store.search(con, text, service, level, limit):
         when = f"{ts:%H:%M:%S}" if ts else "--:--:--"
         typer.echo(f"{when} {svc or '?':<13} {lvl or '?':<5} {msg}")
+
+@app.command()
+def issues(limit: int = 10):
+    """Show distinct problems, biggest first."""
+    con = store.connect(read_only=True)
+    for i in build_issues(store.rows_for_issues(con))[:limit]:
+        last = f"{i.last_seen:%H:%M:%S}" if i.last_seen else "--:--:--"
+        typer.echo(f"{i.count:>6}  {i.level:<5} last {last}  "
+                   f"[{', '.join(sorted(i.services))}]  {i.template}")

@@ -1,0 +1,62 @@
+"""Group similar log lines into issues using the Drain algorithm.
+
+Drain learns templates from messages: "DB timeout after 5000ms on orders.insert"
+and "DB timeout after 3000ms on orders.insert" become one issue,
+"DB timeout after <*> on orders.insert".
+"""
+from __future__ import annotations
+
+import re
+from collections.abc import Iterable
+from dataclasses import dataclass, field
+from datetime import datetime
+
+from drain3 import TemplateMiner
+from drain3.template_miner_config import TemplateMinerConfig
+
+# Our redaction tokens differ per person (<email:2568b9573c>), which would
+# split one problem into thousands of "issues". Collapse them to their type.
+TOKEN = re.compile(r"<([a-z_]+):[0-9a-f]+>")
+REQ_ID = re.compile(r"\br-[0-9a-f]{8}\b")
+
+
+def normalize(message: str) -> str:
+    """Remove per-request detail so identical problems look identical."""
+    return REQ_ID.sub("<req>", TOKEN.sub(r"<\1>", message))
+
+
+@dataclass
+class Issue:
+    """One distinct problem, with how often and where it happened."""
+    template: str
+    level: str
+    count: int = 0
+    services: set[str] = field(default_factory=set)
+    first_seen: datetime | None = None
+    last_seen: datetime | None = None
+    sample: str = ""  # one real (redacted) line, to show users an example
+
+
+def build_issues(rows: Iterable[tuple]) -> list[Issue]:
+    """Cluster (ts, service, level, message) rows. Biggest issues first."""
+    # Passing a config explicitly stops Drain3 looking for a drain3.ini file.
+    miner = TemplateMiner(config=TemplateMinerConfig())
+    issues: dict[tuple[int, str], Issue] = {}
+
+    for ts, service, level, message in rows:
+        cluster_id = miner.add_log_message(normalize(message))["cluster_id"]
+        # Same template at different levels (WARN vs ERROR) = separate issues.
+        issue = issues.setdefault((cluster_id, level),
+                                  Issue(template="", level=level, sample=message))
+        issue.count += 1
+        if service:
+            issue.services.add(service)
+        if ts:
+            issue.first_seen = min(issue.first_seen or ts, ts)
+            issue.last_seen = max(issue.last_seen or ts, ts)
+
+    # Templates can keep generalizing while lines are added, so read them at the end.
+    for (cluster_id, _), issue in issues.items():
+        issue.template = miner.drain.id_to_cluster[cluster_id].get_template()
+
+    return sorted(issues.values(), key=lambda i: i.count, reverse=True)

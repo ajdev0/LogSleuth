@@ -32,3 +32,15 @@ def test_ingest_refuses_to_run_without_key(tmp_path, monkeypatch):
     monkeypatch.setenv("LOGSLEUTH_DB", str(tmp_path / "x.duckdb"))
     result = runner.invoke(app, ["ingest", str(tmp_path)])
     assert result.exit_code != 0
+
+def test_issues_command(tmp_path, monkeypatch):
+    (tmp_path / "app.log").write_text(
+        "2026-12-01T14:30:00+00:00 ERROR api DB timeout after 5000ms on orders.insert\n"
+        "2026-12-01T14:30:01+00:00 ERROR api DB timeout after 3000ms on orders.insert\n")
+    monkeypatch.setenv("LOGSLEUTH_DB", str(tmp_path / "t.duckdb"))
+    monkeypatch.setenv("LOGSLEUTH_HMAC_KEY", KEY)
+    assert runner.invoke(app, ["ingest", str(tmp_path)]).exit_code == 0
+
+    result = runner.invoke(app, ["issues"])
+    assert result.exit_code == 0, result.output
+    assert "DB timeout after <*> on orders.insert" in result.output

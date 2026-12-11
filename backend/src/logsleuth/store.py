@@ -92,3 +92,11 @@ def list_runs(con, limit: int = 20) -> list[dict]:
         "ORDER BY started_at DESC LIMIT ?", [limit]).fetchall()
     return [{"run_id": r[0], "started_at": r[1], "files": json.loads(r[2]),
              "lines": r[3], "pii_counts": json.loads(r[4])} for r in rows]
+
+def rows_for_issues(con, levels=("ERROR", "WARN", "FATAL")):
+    """Warning-and-above lines, oldest first, for issue clustering."""
+    # The f-string only inserts "?, ?, ?"; the values themselves are still parameters.
+    placeholders = ", ".join("?" * len(levels))
+    return con.execute(
+        f"SELECT ts, service, level, message FROM logs "
+        f"WHERE level IN ({placeholders}) ORDER BY ts", list(levels)).fetchall()
