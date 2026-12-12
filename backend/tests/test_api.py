@@ -49,3 +49,43 @@ def test_issues(client):
     issues = client.get("/issues").json()
     assert issues[0]["template"] == "DB timeout"
     assert issues[0]["services"] == ["api"]
+
+import httpx
+
+from logsleuth import ask as ask_module
+
+
+def fake_ai(monkeypatch, reply="Root cause [1]"):
+    """Replace both models so tests never need Ollama."""
+    monkeypatch.setattr(ask_module.embed, "embed", lambda texts: [[1.0, 0.0]] * len(texts))
+    monkeypatch.setattr(ask_module.llm, "chat", lambda messages: reply)
+
+
+def test_ask_returns_answer_and_evidence(client, monkeypatch):
+    fake_ai(monkeypatch)
+    r = client.post("/ask", json={"question": "Why did it fail?"})
+    assert r.status_code == 200
+    body = r.json()
+    assert body["answer"] == "Root cause [1]"
+    assert body["evidence"][0]["message"] == "DB timeout"
+
+
+def test_ask_blocks_raw_pii_in_question(client, monkeypatch):
+    fake_ai(monkeypatch)
+    r = client.post("/ask", json={"question": "Was ali@example.com affected?"})
+    assert r.status_code == 422
+    assert "Blocked" in r.json()["detail"]
+
+
+def test_ask_reports_model_unavailable(client, monkeypatch):
+    fake_ai(monkeypatch)
+
+    def model_down(messages):
+        raise httpx.ConnectError("connection refused")
+
+    monkeypatch.setattr(ask_module.llm, "chat", model_down)
+    assert client.post("/ask", json={"question": "Why?"}).status_code == 503
+
+
+def test_ask_rejects_empty_question(client):
+    assert client.post("/ask", json={"question": ""}).status_code == 422

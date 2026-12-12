@@ -9,10 +9,13 @@ from datetime import datetime
 from typing import Annotated
 
 import duckdb
+import httpx
 from fastapi import Depends, FastAPI, HTTPException, Path, Query
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from logsleuth import store
+from logsleuth.ask import answer
+from logsleuth.guard import PromptBlocked
 from logsleuth.issues import build_issues
 
 app = FastAPI(title="LogSleuth", version="0.1.0")
@@ -106,3 +109,35 @@ def trace(con: Con,
     if not rows:
         raise HTTPException(status_code=404, detail="No lines for this request ID")
     return [LogLine(ts=r[0], service=r[1], level=r[2], message=r[3]) for r in rows]
+
+class AskIn(BaseModel):
+    """A question about the logs."""
+    # Capped length: keeps prompts small and stops oversized requests.
+    question: str = Field(min_length=3, max_length=500)
+
+
+class AskOut(BaseModel):
+    """The model's answer plus the numbered evidence it was given, for citations."""
+    answer: str
+    evidence: list[LogLine]
+    warnings: list[str] = []  # what the output guardrails changed, shown in the UI
+
+
+@app.post("/ask", response_model=AskOut)
+def ask_question(body: AskIn, con: Con):
+    """Answer a question about the logs with the local LLM, citing evidence lines."""
+    try:
+        result = answer(con, body.question)
+    except PromptBlocked as e:
+        # 422: the request itself is the problem (it contains raw sensitive data).
+        raise HTTPException(status_code=422, detail=str(e)) from e
+    except httpx.HTTPError as e:
+        # 503: our dependency is down; the user can retry once Ollama is running.
+        raise HTTPException(status_code=503,
+                            detail="The local model is unavailable. Is Ollama running?") from e
+    return AskOut(
+        answer=result.text,
+        evidence=[LogLine(ts=r[0], service=r[1], level=r[2], message=r[3])
+                  for r in result.lines],
+        warnings=result.warnings,
+    )

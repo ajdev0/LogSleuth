@@ -95,6 +95,9 @@ def ask(question: str):
         typer.echo(str(e))
         raise typer.Exit(2)
     typer.echo(result.text)
+    # Warnings belong to the answer, so show them right after it.
+    for warning in result.warnings:
+        typer.echo(f"Warning: {warning}")
     typer.echo("\nEvidence lines:")
     for n, row in enumerate(result.lines, 1):
         typer.echo(f"[{n}] {format_line(row)}")

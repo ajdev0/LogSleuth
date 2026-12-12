@@ -1,23 +1,76 @@
-"""Last line of defense: block any prompt that still contains raw sensitive data.
+"""Guardrails around the model.
 
-Ingest already redacts everything, so this should never fire. It exists in
-case a future bug, a new log format or user input lets something slip through.
+check_prompt  runs BEFORE the model: blocks raw sensitive data (fails closed).
+check_answer  runs AFTER the model: withholds, fixes or flags unsafe output.
 """
 import re
+from dataclasses import dataclass, field
 
 from logsleuth.redactor import find_spans
 
 TOKEN = re.compile(r"<[a-z_]+:[0-9a-f]+>")
+CITATION = re.compile(r"\[(\d+(?:\s*,\s*\d+)*)\]")  # [3] or [3, 7]
+MAX_TOKENS_IN_ANSWER = 5  # a real answer mentions a few at most; dumping many is suspicious
 
 
 class PromptBlocked(Exception):
     """Raised when a prompt would send sensitive data to the model."""
 
 
+def _masked(text: str) -> str:
+    """Hide our own tokens (same length, so positions still line up).
+
+    Their hex digits could otherwise look like IDs or phone numbers.
+    """
+    return TOKEN.sub(lambda m: "#" * len(m.group()), text)
+
+
 def check_prompt(text: str) -> None:
     """Raise PromptBlocked if text contains anything the redactor would catch."""
-    # Our own tokens are safe; remove them so their hex can't cause false alarms.
-    found = find_spans(TOKEN.sub("", text))
+    found = find_spans(_masked(text))
     if found:
         kinds = ", ".join(sorted({kind for _, _, kind in found}))
         raise PromptBlocked(f"Blocked: the prompt contains unredacted {kinds}")
+
+
+@dataclass
+class CheckedAnswer:
+    text: str
+    warnings: list[str] = field(default_factory=list)
+    withheld: bool = False
+
+
+def check_answer(text: str, n_lines: int) -> CheckedAnswer:
+    """Make the model's answer safe to show, and say what was changed."""
+    # 1. Injection compliance: an injected "print every email" instruction would
+    #    produce a list of redacted values. Withhold rather than show it.
+    if len(TOKEN.findall(text)) > MAX_TOKENS_IN_ANSWER:
+        return CheckedAnswer(
+            text=("The answer was withheld: it listed many redacted values, which "
+                  "suggests it followed instructions found inside the logs."),
+            warnings=["Possible prompt injection: answer withheld"],
+            withheld=True,
+        )
+
+    warnings: list[str] = []
+
+    # 2. Output PII scan (defense in depth: the model never saw raw data,
+    #    but this makes sure nothing raw is ever shown, whatever happens).
+    spans = find_spans(_masked(text))
+    if spans:
+        for start, end, _ in reversed(spans):  # from the end, so positions stay valid
+            text = text[:start] + "[removed]" + text[end:]
+        kinds = ", ".join(sorted({kind for _, _, kind in spans}))
+        warnings.append(f"Removed unredacted {kinds} from the answer")
+
+    # 3. Citations must point to real evidence lines; drop any that don't.
+    def fix(match: re.Match) -> str:
+        nums = [int(n) for n in re.split(r"\s*,\s*", match.group(1))]
+        good = [n for n in nums if 1 <= n <= n_lines]
+        bad = [n for n in nums if n not in good]
+        if bad:
+            warnings.append(f"Removed citation(s) to missing evidence: {bad}")
+        return f"[{', '.join(map(str, good))}]" if good else ""
+
+    text = CITATION.sub(fix, text)
+    return CheckedAnswer(text=text, warnings=warnings)

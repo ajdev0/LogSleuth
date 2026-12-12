@@ -5,13 +5,13 @@ Evidence is hybrid retrieval:
   related issues     ranked by similarity in meaning to the question (RAG)
 """
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 
 import httpx
 
 from logsleuth import embed, llm, store
-from logsleuth.guard import check_prompt
+from logsleuth.guard import check_answer, check_prompt
 from logsleuth.issues import Issue, build_issues
 from logsleuth.prompt import build_messages
 
@@ -29,8 +29,9 @@ SUSPECTS, RELATED = 5, 3  # evidence budget: small models can only read so much
 class Answer:
     text: str
     lines: list[tuple]  # the numbered evidence lines, so citations like [3] can be shown
+    warnings: list[str] = field(default_factory=list)  # what the output guard changed
 
-
+    
 def incident_onset(issues: list[Issue]) -> datetime | None:
     """Estimate when the incident started: first sighting of the biggest error issue."""
     errors = [i for i in issues if i.level in ("ERROR", "FATAL") and i.first_seen]
@@ -85,9 +86,9 @@ def gather_context(con, question: str):
     lines.sort(key=lambda r: r[0] or OLDEST)
     return suspects, related, lines
 
-
 def answer(con, question: str) -> Answer:
     suspects, related, lines = gather_context(con, question)
     messages = build_messages(question, suspects, related, lines)
-    check_prompt("\n".join(m["content"] for m in messages))  # fails closed
-    return Answer(text=llm.chat(messages), lines=lines)
+    check_prompt("\n".join(m["content"] for m in messages))  # before: fails closed
+    checked = check_answer(llm.chat(messages), len(lines))    # after: fixes or withholds
+    return Answer(text=checked.text, lines=lines, warnings=checked.warnings)
