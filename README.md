@@ -1,0 +1,186 @@
+# LogSleuth
+
+**Privacy-first AI log investigator.** LogSleuth ingests backend logs, masks sensitive data before anything is stored, groups thousands of lines into a handful of issues, and answers questions like *"Why did checkout fail?"* with a local LLM — citing the exact log lines it used.
+
+[![CI](https://github.com/ajdev0/LogSleuth/actions/workflows/ci.yml/badge.svg)](https://github.com/ajdev0/LogSleuth/actions/workflows/ci.yml)
+![License: MIT](https://img.shields.io/badge/license-MIT-blue)
+
+![Ask AI answering "Why did checkout fail?" with clickable citations](docs/screenshots/ask-ai.png)
+
+## Why
+
+When production breaks, the answer is usually somewhere in the logs — buried under thousands of near-identical lines and background noise. AI can help find it, but logs are full of personal data, secrets and attacker-controlled text. Most teams can't send them to a cloud model.
+
+LogSleuth is built for that constraint:
+
+- **Redacts before it stores.** Emails, card numbers, phone numbers, IPs, national IDs, JWTs and API keys become consistent tokens like `<email:2568b9573c>` at ingest. Raw values never reach the database or the model.
+- **Runs fully local.** The LLM and embedding model run on your machine through [Ollama](https://ollama.com). Tested on an 8 GB M1 MacBook.
+- **Shows its evidence.** Every answer cites numbered log lines you can click and check.
+- **Treats logs as untrusted.** Log text is fenced off from instructions, and both the prompt and the answer pass through guardrails.
+
+## Features
+
+| | |
+|---|---|
+| **Ingest** | Plain-text and JSON logs, files or folders; unknown formats are kept, not dropped |
+| **PII redaction** | Keyed HMAC-SHA256 tokens: irreversible, but the same value always maps to the same token, so you can still trace one user across services |
+| **Issues** | Drain3 template mining turns thousands of lines into a few distinct problems with counts and first/last seen |
+| **Request tracing** | Follow one request ID across every service, with timing |
+| **Ask AI** | Root cause, chain of events, user impact and next step, streamed word by word, with clickable citations |
+| **Privacy Report** | What was masked per run, plus log lines that look like prompt-injection attempts |
+| **Web UI + CLI** | React UI and a `logsleuth` command share the same backend logic |
+
+## Quick start (Docker)
+
+You need [Docker](https://docs.docker.com/get-docker/) and [Ollama](https://ollama.com).
+
+```bash
+# 1. Models (run on your machine, outside Docker, so Macs keep GPU speed)
+ollama pull qwen3.5:4b
+ollama pull nomic-embed-text
+
+# 2. Clone and configure
+git clone https://github.com/ajdev0/LogSleuth.git && cd LogSleuth
+echo "LOGSLEUTH_HMAC_KEY=$(openssl rand -hex 32)" > .env
+
+# 3. Generate demo logs with a planted incident, then start everything
+uv run --with faker python demo/generate_logs.py --incident bad_config --noise 0.3
+docker compose up --build -d
+docker compose exec backend logsleuth ingest /logs
+```
+
+Open **http://localhost:8080** and ask: *"Why did checkout fail?"*
+
+The first answer can take up to a minute while the model loads; later answers take roughly 25–50 seconds on an 8 GB M1.
+
+## Development setup
+
+```bash
+# Backend (Python 3.12, uv)
+cd backend
+echo "LOGSLEUTH_HMAC_KEY=$(openssl rand -hex 32)" > .env
+uv sync
+uv run --env-file .env logsleuth ingest ../demo/logs
+uv run --env-file .env uvicorn logsleuth.api:app --reload
+
+# Frontend (Node 24) — in a second terminal
+cd frontend
+npm install
+npm run dev        # http://localhost:5173
+```
+
+CLI examples:
+
+```bash
+uv run logsleuth issues
+uv run logsleuth search timeout --level error
+uv run logsleuth trace r-1c80317f
+uv run --env-file .env logsleuth ask "Why did checkout fail?"
+```
+
+## How it works
+
+```mermaid
+flowchart TD
+    A[Log files] --> B[Parse<br/>JSON + plain text]
+    B --> C[PII redaction<br/>HMAC tokens]
+    C --> D[(DuckDB<br/>redacted only)]
+    D --> E[Drain3 issues]
+    E --> F[Incident ranking<br/>severity + timing]
+    E --> G[Embedding search<br/>RAG]
+    F --> H[Prompt + PII guard]
+    G --> H
+    H --> I[Local LLM]
+    I --> J[Output guard<br/>citations, PII, injection]
+    J --> K[Web UI / CLI]
+```
+
+**Evidence selection is hybrid.** A small model can only read so much, so LogSleuth picks evidence two ways and merges them:
+
+1. **Incident suspects (5):** issues scored by severity (FATAL > ERROR > WARN) and timing — anything that *first appeared when errors started* gets a large bonus, because background noise was there all along.
+2. **Related to the question (3):** issues closest in meaning to the question, using `nomic-embed-text` embeddings and cosine similarity.
+
+**Guardrails are layered:**
+
+| Stage | Guardrail |
+|---|---|
+| Ingest | PII redaction before storage |
+| Request | Question length limits (3–500 characters) |
+| Before the model | Fail-closed PII scan of the full prompt; log text wrapped in randomly named tags |
+| After the model | Withhold answers that dump redacted values; remove raw PII; drop citations to missing lines |
+| Access | API uses read-only database connections; backend not exposed outside Docker |
+
+See [THREAT_MODEL.md](THREAT_MODEL.md) for what is and isn't protected.
+
+## Measured results
+
+All numbers come from scripts in this repo, run on demo data with planted incidents.
+
+### PII redaction — `backend/benchmarks/pii.py` (runs in CI, fails below 99% recall)
+
+| Type | Planted | Leaked | Recall |
+|---|---|---|---|
+| Credit card | 1,781 | 0 | 100% |
+| Email | 2,000 | 0 | 100% |
+| IP address | 2,000 | 0 | 100% |
+| Phone | 1,781 | 0 | 100% |
+
+4 phone numbers were masked but labeled as national IDs (both pass the same checksum), and 1 value was masked that wasn't planted. Demo data is cleaner than real logs, so treat these as an upper bound.
+
+### Answer quality — `backend/evals/answers.py` (needs Ollama; `qwen3.5:4b`, thinking off)
+
+Three planted incidents, each with a known root cause: DB connection-pool exhaustion, a payment-provider timeout, and a deploy that lost an API key (logged **once**, among hundreds of symptoms).
+
+| Retrieval | Logs | Result |
+|---|---|---|
+| Top 8 issues by count | Clean | Correct root cause in all runs |
+| Top 8 issues by count | With noise | **Failed** the config incident: the one-time cause was dropped, and the AI blamed the payment provider |
+| Severity + timing ranking | With noise | Correct root cause in 9/9 runs |
+| Ranking only, targeted questions about background issues | With noise | 1/3 |
+| **Ranking + embedding RAG**, targeted questions | With noise | **3/3** (single run), no regression on incident questions |
+
+Grading checks for root-cause terms, valid citations, and that the planted prompt-injection line was ignored. Keyword grading is coarse; LLM-as-judge grading is on the roadmap.
+
+## Known limitations
+
+- **Detectors are pattern-based.** Formats they don't know (names in free text, new ID formats, PII in other languages) can be missed. Presidio-style NER is on the roadmap.
+- **Only `message` and `raw` are redacted.** Structured fields like `service` are assumed not to contain personal data.
+- **Incident onset is a simple estimate** (first sighting of the biggest error issue). Slow-building or overlapping incidents can confuse it.
+- **Prompt-injection defenses reduce risk; they don't eliminate it.** The model gets no tools and can only write text, which limits the impact.
+- **The injection flags in the Privacy Report** use phrase matching and will miss reworded attacks.
+- **Issue clustering runs on demand,** which is fine for thousands of lines but not millions.
+- **Single-user design.** No login yet, and a long AI request holds a database connection.
+
+## Roadmap
+
+- [ ] Persist embeddings in DuckDB and add **incident memory** ("has this happened before?")
+- [ ] Login and role-based access (redacted view for developers, audited un-mask for admins)
+- [ ] Tamper-evident audit log and retention policies
+- [ ] Connectors: Kubernetes, Loki, Elasticsearch, OpenTelemetry
+- [ ] NER-based detection for names and addresses
+- [ ] LLM-as-judge evals and more incident scenarios
+
+## Tech stack
+
+Python 3.12 · FastAPI · DuckDB · Drain3 · Ollama (`qwen3.5:4b`, `nomic-embed-text`) · React · TypeScript · Vite · Tailwind CSS · Docker Compose · GitHub Actions
+
+## Project layout
+
+```
+backend/
+  src/logsleuth/   parser, redactor, store, issues, ask, guard, prompt, llm, embed, api, cli
+  tests/           unit and API tests (no Ollama needed)
+  benchmarks/      PII redaction benchmark (CI quality gate)
+  evals/           AI answer evals with planted incidents
+frontend/          React UI (Issues, Log explorer, Ask AI, Privacy Report)
+demo/              log generator with incidents, noise and planted PII
+docs/              eval history and screenshots
+```
+
+## License
+
+[MIT](LICENSE)
+
+---
+
+Built by **Abrar Ibrahim** · [LinkedIn](https://www.linkedin.com/in/ajdev0/) · [GitHub](https://github.com/ajdev0)

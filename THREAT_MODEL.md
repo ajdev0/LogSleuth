@@ -1,0 +1,71 @@
+# Threat model
+
+This document describes what LogSleuth protects, against whom, how, and what is out of scope. It covers v1: a single-user, self-hosted deployment.
+
+## What we protect
+
+| Asset | Why it matters |
+|---|---|
+| **Personal data in logs** (emails, phone numbers, card numbers, IPs, national IDs) | Exposure harms users and breaks privacy laws such as GDPR and Saudi PDPL |
+| **Secrets in logs** (API keys, JWTs) | Leaked secrets give attackers access to other systems |
+| **The HMAC key** | With the key, an attacker could check guesses against tokens (e.g. "is `<email:…>` alice@example.com?") |
+| **Integrity of AI answers** | A manipulated answer can send an on-call team in the wrong direction during an incident |
+| **Source log files** | Users trust that LogSleuth only reads their logs, never changes them |
+
+## Who we defend against
+
+1. **Attackers who control text that ends up in logs** — user agents, form fields, URLs, error messages. They may try to hijack the AI (prompt injection) or smuggle data out through its answers.
+2. **Anyone who gets a copy of the database** — a stolen backup, a misconfigured volume, a curious admin.
+3. **The AI model itself**, treated as untrusted: it can hallucinate, follow injected instructions, or repeat what it reads.
+4. **Accidental leaks by developers** — a future code change or new log format that lets raw data slip through.
+
+## Trust boundaries
+
+```
+Log files ──► [ingest: parse + redact] ──► DuckDB ──► [retrieval] ──► [PII guard] ──► LLM ──► [output guard] ──► user
+   untrusted          boundary 1          redacted only                 boundary 2           boundary 3
+```
+
+- **Boundary 1 (ingest):** raw data stops here. Only redacted records are written.
+- **Boundary 2 (before the model):** the complete prompt is scanned; any raw sensitive value blocks the request.
+- **Boundary 3 (after the model):** the answer is checked before anyone sees it.
+
+## Threats and mitigations
+
+| Threat | Mitigation | Where |
+|---|---|---|
+| Raw PII stored in the database | Redaction runs before storage; a test checks every column of every row for raw values | `cli.py` ingest, `redactor.py`, `tests/test_cli.py` |
+| Redaction misses values | Benchmark with an answer key; CI fails below 99% recall | `benchmarks/pii.py` |
+| Missing HMAC key leads to weak tokens | Ingest refuses to run without a key (fails closed); compose refuses to start | `Redactor.from_env()`, `compose.yaml` |
+| Tokens reversed by guessing | Keyed HMAC-SHA256, so guesses can't be checked without the key | `redactor.py` |
+| Raw data reaches the model (bug, new format, user typed it) | Fail-closed scan of the full prompt, including the user's question | `guard.check_prompt` |
+| Prompt injection via log text | Log text wrapped in randomly named tags the attacker can't guess; system rules say to treat it as evidence only | `prompt.py` |
+| Model obeys an injection and dumps data | Answers listing many redacted values are withheld; streaming stops early | `guard.check_answer`, `guard.unsafe_partial` |
+| Model output contains raw PII | Output scan replaces it with `[removed]` | `guard.check_answer` |
+| Hallucinated evidence | Citations to missing lines are removed; prompt requires citations and "say so" when logs lack the answer | `guard.check_answer`, `prompt.py` |
+| Model output injects scripts into the browser (XSS) | Answers rendered with `react-markdown`, which never renders raw HTML | `AskAI.tsx` |
+| SQL injection through search | All queries use parameters; tested with a real injection string | `store.py`, `tests/test_store.py` |
+| API bug modifies data | API uses read-only database connections | `api.py` |
+| Oversized requests | Question length and result limits enforced by validation | `api.py` |
+| Source logs modified | Logs mounted read-only in Docker; LogSleuth only reads files | `compose.yaml` |
+| Container compromise | Backend runs as a non-root user; not exposed outside the Docker network | `backend/Dockerfile`, `compose.yaml` |
+
+## Out of scope (v1)
+
+- **Authentication and multi-user access control.** Anyone who can reach the UI can use it. Run it on a trusted machine or network.
+- **Encryption at rest.** The database file is not encrypted; rely on disk encryption.
+- **Un-masking.** Original values are never stored, so they can't be recovered — by design.
+- **Personal data the detectors don't recognize** (names in free text, unusual ID formats, non-English formats).
+- **Personal data in structured fields** other than `message` and the raw line.
+- **A compromised host.** If the machine running LogSleuth is compromised, the HMAC key in `.env` is exposed.
+- **Model supply chain.** Models pulled through Ollama are trusted as published.
+
+## Residual risks
+
+- **Prompt-injection defenses are not complete.** Tagging and system rules reduce risk but no prompt technique is fully reliable. The impact is limited because the model has no tools and can only write text, and its output is checked.
+- **Streaming can briefly show text before a check catches it.** The guard runs after every piece and stops early, and the final checked answer replaces what was streamed. Because the model never receives raw data, the realistic exposure is limited to redacted tokens.
+- **Pattern-based detection will miss new formats.** The benchmark measures known formats only.
+
+## Reporting a vulnerability
+
+Please open a private security advisory on GitHub (Security → Report a vulnerability) rather than a public issue.

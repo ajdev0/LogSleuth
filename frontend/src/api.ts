@@ -63,3 +63,34 @@ export const api = {
   runs: () => get<Run[]>('/runs'),
   flags: () => get<LogLine[]>('/flags'),
 }
+
+export type StreamEvent =
+  | { type: 'evidence'; evidence: LogLine[] }
+  | { type: 'token'; text: string }
+  | { type: 'final'; answer: string; warnings: string[] }
+  | { type: 'error'; message: string }
+
+// EventSource can't send a POST body, so read the event stream from fetch instead.
+export async function askStream(question: string, onEvent: (e: StreamEvent) => void) {
+  const r = await fetch('/api/ask/stream', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ question }),
+  })
+  if (!r.ok || !r.body) throw await errorFrom(r)
+  const reader = r.body.getReader()
+  const decoder = new TextDecoder()
+  let buffer = ''
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) break
+    buffer += decoder.decode(value, { stream: true })
+    // Events end with a blank line; keep any incomplete event for the next chunk.
+    const parts = buffer.split('\n\n')
+    buffer = parts.pop() ?? ''
+    for (const part of parts) {
+      const line = part.split('\n').find((l) => l.startsWith('data: '))
+      if (line) onEvent(JSON.parse(line.slice(6)) as StreamEvent)
+    }
+  }
+}
