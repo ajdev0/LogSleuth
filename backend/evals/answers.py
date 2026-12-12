@@ -4,8 +4,11 @@ For each scenario: generate logs with a known incident, ingest them into a
 temporary database, ask the question, and grade the answer automatically.
 Needs Ollama running, so it is run by hand, not in CI.
 
-Usage: uv run --env-file .env python evals/answers.py
+Usage:
+  uv run --env-file .env python evals/answers.py              # clean logs
+  uv run --env-file .env python evals/answers.py --noise 0.3  # realistic noise
 """
+import argparse
 import re
 import subprocess
 import sys
@@ -33,6 +36,21 @@ SCENARIOS = [
 CITATION = re.compile(r"\[(\d+)\]")
 
 
+def load(incident: str, workdir: Path, noise: float):
+    """Generate logs for one incident and ingest them into a temporary DB."""
+    logs = workdir / "logs"
+    subprocess.run(["uv", "run", "--with", "faker", "python", str(GENERATOR),
+                    "--incident", incident, "--requests", "1500",
+                    "--noise", str(noise), "--out", str(logs)],
+                   check=True, capture_output=True)
+    con = store.connect(str(workdir / "eval.duckdb"))
+    r = Redactor(b"eval-key-not-a-secret")
+    for f in sorted(logs.glob("*.*")):
+        if f.name != "pii_truth.jsonl":
+            store.insert_records(con, (r.redact_record(x) for x in parse_file(f)), incident)
+    return con
+
+
 def _missing(low: str, groups: list[list[str]]) -> list[str]:
     return [g[0] for g in groups if not any(w in low for w in g)]
 
@@ -51,24 +69,17 @@ def grade(text: str, n_lines: int, scenario: dict):
     return checks, missing_cause, missing_impact
 
 
-def load(incident: str, workdir: Path):
-    """Generate logs for one incident and ingest them into a temporary DB."""
-    logs = workdir / "logs"
-    subprocess.run(["uv", "run", "--with", "faker", "python", str(GENERATOR),
-                    "--incident", incident, "--requests", "1500", "--out", str(logs)],
-                   check=True, capture_output=True)
-    con = store.connect(str(workdir / "eval.duckdb"))
-    r = Redactor(b"eval-key-not-a-secret")
-    for f in sorted(logs.glob("*.*")):
-        if f.name != "pii_truth.jsonl":
-            store.insert_records(con, (r.redact_record(x) for x in parse_file(f)), incident)
-    return con
-
 def main() -> int:
+    parser = argparse.ArgumentParser(description="Answer evals")
+    parser.add_argument("--noise", type=float, default=0.0,
+                        help="unrelated warnings per request (0 to 1)")
+    args = parser.parse_args()
+    print(f"noise = {args.noise}")
+
     passed = 0
     for s in SCENARIOS:
         with tempfile.TemporaryDirectory() as tmp:
-            con = load(s["incident"], Path(tmp))
+            con = load(s["incident"], Path(tmp), args.noise)
             start = time.time()
             result = ask.answer(con, s["question"])
             seconds = time.time() - start
