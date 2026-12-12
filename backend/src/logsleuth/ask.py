@@ -1,9 +1,16 @@
-"""Answer a question about the logs: gather evidence, check it, ask the model."""
+"""Answer a question about the logs: gather evidence, check it, ask the model.
+
+Evidence is hybrid retrieval:
+  incident suspects  ranked by severity and timing (what broke, and when)
+  related issues     ranked by similarity in meaning to the question (RAG)
+"""
 import math
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
-from logsleuth import llm, store
+import httpx
+
+from logsleuth import embed, llm, store
 from logsleuth.guard import check_prompt
 from logsleuth.issues import Issue, build_issues
 from logsleuth.prompt import build_messages
@@ -15,6 +22,7 @@ OLDEST = datetime.min.replace(tzinfo=UTC)
 ONSET_BEFORE, ONSET_AFTER = timedelta(minutes=2), timedelta(seconds=30)
 LEVEL_WEIGHT = {"FATAL": 100, "ERROR": 10, "WARN": 5}
 TIMING_BONUS = 50
+SUSPECTS, RELATED = 5, 3  # evidence budget: small models can only read so much
 
 
 @dataclass
@@ -46,24 +54,40 @@ def rank_issues(issues: list[Issue]) -> list[Issue]:
     return sorted(issues, key=lambda i: suspicion(i, onset), reverse=True)
 
 
-def gather_context(con, max_issues: int = 8):
-    """The most suspicious issues plus a few example lines each, in time order.
+def relevant_issues(question: str, issues: list[Issue], k: int) -> list[Issue]:
+    """The k issues closest in meaning to the question."""
+    if not issues or k <= 0:
+        return []
+    # nomic-embed-text was trained with these task prefixes; using them improves retrieval.
+    docs = [f"search_document: {i.level} {' '.join(sorted(i.services))} {i.template}"
+            for i in issues]
+    query, *vectors = embed.embed([f"search_query: {question}", *docs])
+    ranked = sorted(zip(issues, vectors), key=lambda p: embed.cosine(query, p[1]), reverse=True)
+    return [issue for issue, _ in ranked[:k]]
 
-    Sending every line would overflow a small model, so evidence is selected
-    by severity and timing rather than by volume.
-    """
-    issues = rank_issues(build_issues(store.rows_for_issues(con)))[:max_issues]
+
+def gather_context(con, question: str):
+    """Incident suspects + question-related issues, with example lines in time order."""
+    issues = build_issues(store.rows_for_issues(con))
+    suspects = rank_issues(issues)[:SUSPECTS]
+    try:
+        candidates = relevant_issues(question, issues, SUSPECTS + RELATED)
+    except httpx.HTTPError:
+        candidates = []  # embeddings unavailable: still answer from incident evidence
+    taken = {id(i) for i in suspects}
+    related = [i for i in candidates if id(i) not in taken][:RELATED]
+
     lines: list[tuple] = []
-    for issue in issues:
+    for issue in [*suspects, *related]:
         for row in [*issue.examples, issue.last_example]:
             if row and row not in lines:
                 lines.append(row)
     lines.sort(key=lambda r: r[0] or OLDEST)
-    return issues, lines
+    return suspects, related, lines
 
 
 def answer(con, question: str) -> Answer:
-    issues, lines = gather_context(con)
-    messages = build_messages(question, issues, lines)
+    suspects, related, lines = gather_context(con, question)
+    messages = build_messages(question, suspects, related, lines)
     check_prompt("\n".join(m["content"] for m in messages))  # fails closed
     return Answer(text=llm.chat(messages), lines=lines)

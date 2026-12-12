@@ -10,3 +10,6 @@ Run: `cd backend && uv run --env-file .env python evals/answers.py` (needs Ollam
 | 2026-12-12 | qwen3.5:4b (think off) | top 8 by count, noise 0.3 | PASS | PASS | FAIL | Rare FATAL cause dropped from evidence; AI blamed the payment provider |
 | 2026-12-12 | qwen3.5:4b (think off) | severity + timing ranking, noise 0.3 | 3/3 runs | 3/3 runs | 3/3 runs | Rare FATAL now ranked first; fixed the wrong-provider answer |
 | 2026-12-12 | qwen3.5:4b (think off) | severity + timing ranking, clean | PASS | PASS | PASS | No regression on clean logs |
+| 2026-12-12 | qwen3.5:4b (think off) | severity + timing only, targeted questions | email PASS | TLS FAIL | cleanup FAIL | Background WARN issues never reach the model; model honestly says "not in logs" |
+| 2026-12-12 | qwen3.5:4b + nomic-embed-text | hybrid: 5 suspects + 3 RAG, targeted | email PASS | TLS PASS | cleanup PASS | RAG: targeted 1/3 -> 3/3 |
+| 2026-12-12 | qwen3.5:4b + nomic-embed-text | hybrid: 5 suspects + 3 RAG, noise 0.3 / clean | 3/3 | 3/3 | 3/3 | No regression on incident questions |

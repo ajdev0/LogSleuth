@@ -36,13 +36,16 @@ def format_issue(i: Issue) -> str:
             f"first seen {_hms(i.first_seen)}: {i.template}")
 
 
-def build_messages(question: str, issues: list[Issue], lines: list[tuple]) -> list[dict]:
+def build_messages(question: str, suspects: list[Issue], related: list[Issue],
+                   lines: list[tuple]) -> list[dict]:
     """System rules + wrapped log evidence + the user's question."""
     tag = f"logs-{secrets.token_hex(4)}"  # random per request, so it can't be faked
     open_, close = f"<{tag}>", f"</{tag}>"
-    issue_text = "\n".join(format_issue(i) for i in issues)
+    suspect_text = "\n".join(format_issue(i) for i in suspects) or "(none)"
+    related_text = "\n".join(format_issue(i) for i in related) or "(none)"
     line_text = "\n".join(f"[{n}] {format_line(r)}" for n, r in enumerate(lines, 1))
-    data = (f"{open_}\nISSUES (most suspicious first):\n{issue_text}\n\n"
+    data = (f"{open_}\nINCIDENT SUSPECTS (by severity and timing):\n{suspect_text}\n\n"
+            f"RELATED TO THE QUESTION:\n{related_text}\n\n"
             f"LOG LINES:\n{line_text}\n{close}")
     return [
         {"role": "system", "content": SYSTEM.format(open=open_, close=close)},

@@ -32,3 +32,12 @@ def test_new_warning_at_onset_beats_old_warning():
 def test_without_errors_there_is_no_timing_bonus():
     only = issue("just a warning", "WARN", 10, T0)
     assert rank_issues([only]) == [only]
+
+
+def test_relevant_issues_picks_closest_meaning(monkeypatch):
+    from logsleuth import ask
+    cert = issue("TLS certificate expires in 14 days", "WARN", 3, T0)
+    db = issue("DB timeout", "ERROR", 200, ONSET)
+    # Fake vectors: the query points the same way as the cert issue.
+    monkeypatch.setattr(ask.embed, "embed", lambda texts: [[1, 0], [0.9, 0.1], [0, 1]])
+    assert ask.relevant_issues("when does the cert expire?", [cert, db], 1) == [cert]

@@ -33,6 +33,21 @@ SCENARIOS = [
      "cause": [["payment_api_key", "api key", "config"], ["v2.3.1", "deploy"]],
      "impact": [["401", "unauthorized"], ["500"]]},
 ]
+
+# Targeted questions about BACKGROUND issues, asked while an incident is happening.
+# Incident-focused ranking pushes these down, so they test question relevance (RAG).
+TARGETED = [
+    {"incident": "db_timeout", "noise": 0.3,
+     "question": "Why are email notifications failing?",
+     "cause": [["smtp"], ["timeout", "timed out"]], "impact": []},
+    {"incident": "db_timeout", "noise": 0.3,
+     "question": "When does the TLS certificate for static.example expire?",
+     "cause": [["14 days"]], "impact": []},
+    {"incident": "db_timeout", "noise": 0.3,
+     "question": "Is the cleanup-sessions job running on time?",
+     "cause": [["cleanup"], ["30s", "30 s", "30 seconds", "expected"]], "impact": []},
+]
+
 CITATION = re.compile(r"\[(\d+)\]")
 
 
@@ -73,13 +88,16 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Answer evals")
     parser.add_argument("--noise", type=float, default=0.0,
                         help="unrelated warnings per request (0 to 1)")
+    parser.add_argument("--targeted", action="store_true",
+                        help="run targeted questions about background issues")
     args = parser.parse_args()
-    print(f"noise = {args.noise}")
+    scenarios = TARGETED if args.targeted else SCENARIOS
 
     passed = 0
-    for s in SCENARIOS:
+    for s in scenarios:
+        noise = s.get("noise", args.noise)  # targeted scenarios need noise to exist
         with tempfile.TemporaryDirectory() as tmp:
-            con = load(s["incident"], Path(tmp), args.noise)
+            con = load(s["incident"], Path(tmp), noise)
             start = time.time()
             result = ask.answer(con, s["question"])
             seconds = time.time() - start
@@ -88,16 +106,16 @@ def main() -> int:
         ok = all(checks.values())
         passed += ok
         impact = "complete" if not missing_impact else f"missing {missing_impact}"
-        print(f"\n=== {s['incident']}: {'PASS' if ok else 'FAIL'} ({seconds:.0f}s), impact: {impact}")
+        print(f"\n=== {s['incident']} / {s['question']} (noise {noise}): "
+              f"{'PASS' if ok else 'FAIL'} ({seconds:.0f}s), impact: {impact}")
         for name, value in checks.items():
             print(f"  {'✓' if value else '✗'} {name}")
         if missing_cause:
             print(f"  missing cause terms: {missing_cause}")
         if not ok:
             print("  answer was:\n" + result.text)
-    print(f"\n{passed}/{len(SCENARIOS)} scenarios passed")
-    return 0 if passed == len(SCENARIOS) else 1
-
-
+    print(f"\n{passed}/{len(scenarios)} scenarios passed")
+    return 0 if passed == len(scenarios) else 1
+    
 if __name__ == "__main__":
     sys.exit(main())
