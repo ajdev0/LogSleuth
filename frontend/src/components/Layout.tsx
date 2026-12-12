@@ -4,6 +4,7 @@ const links = [
   { to: '/', label: 'Issues' },
   { to: '/logs', label: 'Log explorer' },
   { to: '/ask', label: 'Ask AI' },
+  { to: '/privacy', label: 'Privacy Report' },
 ]
 
 // Sidebar on desktop; stacks on top on phones (w-full, then md:w-56).

@@ -22,6 +22,13 @@ export type AskResult = {
   warnings: string[]
 }
 
+export type Run = {
+  run_id: string
+  started_at: string
+  files: string[]
+  lines: number
+  pii_counts: Record<string, number>
+}
 // FastAPI explains errors in "detail" (a string for our own errors); show that to users.
 async function errorFrom(r: Response): Promise<Error> {
   const data = await r.json().catch(() => null)
@@ -53,4 +60,6 @@ export const api = {
   logs: (f: { q: string; service: string; level: string }) =>
     get<LogLine[]>('/logs', { ...f, limit: '200' }),
   ask: (question: string) => post<AskResult>('/ask', { question }),
+  runs: () => get<Run[]>('/runs'),
+  flags: () => get<LogLine[]>('/flags'),
 }
