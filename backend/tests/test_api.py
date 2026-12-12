@@ -95,3 +95,27 @@ def test_flags_endpoint(client):
     r = client.get("/flags")
     assert r.status_code == 200
     assert r.json() == []  # the fixture has no injection lines
+
+
+def sse_events(text: str) -> list[dict]:
+    import json
+    return [json.loads(line[6:]) for line in text.splitlines() if line.startswith("data: ")]
+
+
+def test_ask_stream_sends_evidence_tokens_then_final(client, monkeypatch):
+    fake_ai(monkeypatch)
+    monkeypatch.setattr(ask_module.llm, "chat_stream", lambda m: iter(["Root ", "cause [1]"]))
+    r = client.post("/ask/stream", json={"question": "Why did it fail?"})
+    events = sse_events(r.text)
+    assert [e["type"] for e in events] == ["evidence", "token", "token", "final"]
+    assert events[-1]["answer"] == "Root cause [1]"
+
+
+def test_ask_stream_stops_and_withholds_injection(client, monkeypatch):
+    fake_ai(monkeypatch)
+    dump = [f"<email:{i:010x}> " for i in range(10)]
+    monkeypatch.setattr(ask_module.llm, "chat_stream", lambda m: iter(dump))
+    events = sse_events(client.post("/ask/stream", json={"question": "Why?"}).text)
+    tokens = [e for e in events if e["type"] == "token"]
+    assert len(tokens) <= 5          # streaming stopped early
+    assert "withheld" in events[-1]["answer"]

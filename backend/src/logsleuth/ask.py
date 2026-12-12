@@ -5,13 +5,14 @@ Evidence is hybrid retrieval:
   related issues     ranked by similarity in meaning to the question (RAG)
 """
 import math
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 
 import httpx
 
 from logsleuth import embed, llm, store
-from logsleuth.guard import check_answer, check_prompt
+from logsleuth.guard import check_answer, check_prompt, unsafe_partial
 from logsleuth.issues import Issue, build_issues
 from logsleuth.prompt import build_messages
 
@@ -86,9 +87,33 @@ def gather_context(con, question: str):
     lines.sort(key=lambda r: r[0] or OLDEST)
     return suspects, related, lines
 
-def answer(con, question: str) -> Answer:
+def prepare(con, question: str) -> tuple[list[dict], list[tuple]]:
+    """Gather evidence and build a checked prompt. Raises PromptBlocked if unsafe."""
     suspects, related, lines = gather_context(con, question)
     messages = build_messages(question, suspects, related, lines)
     check_prompt("\n".join(m["content"] for m in messages))  # before: fails closed
-    checked = check_answer(llm.chat(messages), len(lines))    # after: fixes or withholds
+    return messages, lines
+
+
+def answer(con, question: str) -> Answer:
+    """Complete answer in one go (used by the CLI and evals)."""
+    messages, lines = prepare(con, question)
+    checked = check_answer(llm.chat(messages), len(lines))  # after: fixes or withholds
     return Answer(text=checked.text, lines=lines, warnings=checked.warnings)
+
+
+def stream_tokens(messages: list[dict], n_lines: int) -> Iterator[dict]:
+    """Yield token events as the model writes, then one final guard-checked answer.
+
+    The final event replaces the streamed text, because some checks (like
+    citations) need the complete answer. Streaming stops early if the text so
+    far looks unsafe, so it isn't shown while the model keeps writing.
+    """
+    text = ""
+    for piece in llm.chat_stream(messages):
+        text += piece
+        if unsafe_partial(text):
+            break  # leaving the loop also closes the connection to Ollama
+        yield {"type": "token", "text": piece}
+    checked = check_answer(text, n_lines)
+    yield {"type": "final", "answer": checked.text, "warnings": checked.warnings}

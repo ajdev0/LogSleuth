@@ -4,6 +4,7 @@ The API is read-only for now: data enters only through `logsleuth ingest`,
 which redacts before storing. An upload endpoint will come with authentication.
 """
 
+import json
 from collections.abc import Iterator
 from datetime import datetime
 from typing import Annotated
@@ -11,10 +12,11 @@ from typing import Annotated
 import duckdb
 import httpx
 from fastapi import Depends, FastAPI, HTTPException, Path, Query
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
 from logsleuth import store
-from logsleuth.ask import answer
+from logsleuth.ask import answer, prepare, stream_tokens
 from logsleuth.guard import PromptBlocked
 from logsleuth.issues import build_issues
 
@@ -147,3 +149,35 @@ def flags(con: Con):
     """Log lines that look like attempts to manipulate the AI (prompt injection)."""
     return [LogLine(ts=r[0], service=r[1], level=r[2], message=r[3])
             for r in store.injection_attempts(con)]
+
+def _sse(event: dict) -> str:
+    """One Server-Sent Event: a 'data:' line, then a blank line."""
+    return f"data: {json.dumps(event)}\n\n"
+
+
+@app.post("/ask/stream")
+def ask_stream(body: AskIn, con: Con):
+    """Like /ask, but sends the answer piece by piece as Server-Sent Events."""
+    # Do all database work and the input guard BEFORE streaming starts, so a
+    # blocked prompt still gets a proper 422 and no connection is held open.
+    try:
+        messages, lines = prepare(con, body.question)
+    except PromptBlocked as e:
+        raise HTTPException(status_code=422, detail=str(e)) from e
+    evidence = [LogLine(ts=r[0], service=r[1], level=r[2], message=r[3]).model_dump(mode="json")
+                for r in lines]
+
+    def events():
+        yield _sse({"type": "evidence", "evidence": evidence})
+        try:
+            for event in stream_tokens(messages, len(lines)):
+                yield _sse(event)
+        except httpx.HTTPError:
+            # The status code is already sent, so report the failure as an event.
+            yield _sse({"type": "error",
+                        "message": "The local model is unavailable. Is Ollama running?"})
+
+    return StreamingResponse(events(), media_type="text/event-stream", headers={
+        "Cache-Control": "no-cache",
+        "X-Accel-Buffering": "no",  # tells nginx to pass pieces through immediately
+    })

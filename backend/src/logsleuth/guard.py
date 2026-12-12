@@ -74,3 +74,8 @@ def check_answer(text: str, n_lines: int) -> CheckedAnswer:
 
     text = CITATION.sub(fix, text)
     return CheckedAnswer(text=text, warnings=warnings)
+
+def unsafe_partial(text: str) -> bool:
+    """While streaming: True as soon as the text so far should stop being shown."""
+    too_many_tokens = len(TOKEN.findall(text)) > MAX_TOKENS_IN_ANSWER
+    return too_many_tokens or bool(find_spans(_masked(text)))
