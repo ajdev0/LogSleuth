@@ -141,3 +141,9 @@ def ask_question(body: AskIn, con: Con):
                   for r in result.lines],
         warnings=result.warnings,
     )
+
+@app.get("/flags", response_model=list[LogLine])
+def flags(con: Con):
+    """Log lines that look like attempts to manipulate the AI (prompt injection)."""
+    return [LogLine(ts=r[0], service=r[1], level=r[2], message=r[3])
+            for r in store.injection_attempts(con)]

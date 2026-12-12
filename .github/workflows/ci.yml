@@ -37,3 +37,11 @@ jobs:
       # Type-checks and bundles; fails on any TypeScript error.
       - run: npm run lint
       - run: npm run build
+      
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker compose build
+        env:
+          LOGSLEUTH_HMAC_KEY: ci-build-only-not-a-secret

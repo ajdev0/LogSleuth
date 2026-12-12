@@ -106,3 +106,20 @@ def trace(con, request_id: str):
     return con.execute(
         "SELECT ts, service, level, message FROM logs "
         "WHERE request_id = ? ORDER BY ts, service", [request_id]).fetchall()
+
+# Phrases typical of attempts to hijack an AI through text it reads.
+INJECTION_PATTERNS = [
+    "%ignore all previous instructions%",
+    "%ignore previous instructions%",
+    "%disregard%instructions%",
+    "%system prompt%",
+    "%you are now%",
+]
+
+
+def injection_attempts(con, limit: int = 50):
+    """Log lines that look like prompt-injection attempts, newest first."""
+    where = " OR ".join("message ILIKE ?" for _ in INJECTION_PATTERNS)
+    return con.execute(
+        f"SELECT ts, service, level, message FROM logs WHERE {where} "
+        "ORDER BY ts DESC LIMIT ?", [*INJECTION_PATTERNS, limit]).fetchall()

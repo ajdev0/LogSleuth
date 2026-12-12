@@ -1,0 +1,26 @@
+services:
+  backend:
+    build: ./backend
+    environment:
+      # Required: compose stops with this message if the key is missing.
+      LOGSLEUTH_HMAC_KEY: ${LOGSLEUTH_HMAC_KEY:?Set LOGSLEUTH_HMAC_KEY in .env (openssl rand -hex 32)}
+      # Ollama runs on the host by default (fast on Macs, which Docker can't give GPU access).
+      LOGSLEUTH_OLLAMA_URL: ${LOGSLEUTH_OLLAMA_URL:-http://host.docker.internal:11434}
+      LOGSLEUTH_CHAT_MODEL: ${LOGSLEUTH_CHAT_MODEL:-qwen3.5:4b}
+    volumes:
+      - data:/data              # the database survives restarts
+      - ./demo/logs:/logs:ro    # read-only: the app can never modify your log files
+    extra_hosts:
+      - "host.docker.internal:host-gateway"  # makes the host reachable on Linux too
+    # No "ports": the backend is reachable only through the frontend, not from outside.
+
+  frontend:
+    build: ./frontend
+    ports:
+      - "8080:80"
+    depends_on:
+      backend:
+        condition: service_healthy
+
+volumes:
+  data:

@@ -89,3 +89,9 @@ def test_ask_reports_model_unavailable(client, monkeypatch):
 
 def test_ask_rejects_empty_question(client):
     assert client.post("/ask", json={"question": ""}).status_code == 422
+
+
+def test_flags_endpoint(client):
+    r = client.get("/flags")
+    assert r.status_code == 200
+    assert r.json() == []  # the fixture has no injection lines
