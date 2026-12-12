@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { api, type LogLine } from '../api'
+import { utc } from '../format'
 import Message from '../components/Message'
 
 type Filters = { q: string; service: string; level: string }
@@ -9,8 +10,6 @@ const LEVEL_COLOR: Record<string, string> = {
   ERROR: 'text-red-300', FATAL: 'text-red-300', WARN: 'text-amber-300', INFO: 'text-blue-300',
 }
 
-// Show times in UTC so everyone on a team sees the same clock.
-const utc = (ts: string | null) => (ts ? new Date(ts).toISOString().slice(11, 23) : '—')
 
 export default function LogExplorer() {
   const [draft, setDraft] = useState<Filters>(EMPTY)     // what the user is typing

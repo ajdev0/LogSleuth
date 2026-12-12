@@ -3,6 +3,7 @@ import { NavLink, Outlet } from 'react-router'
 const links = [
   { to: '/', label: 'Issues' },
   { to: '/logs', label: 'Log explorer' },
+  { to: '/ask', label: 'Ask AI' },
 ]
 
 // Sidebar on desktop; stacks on top on phones (w-full, then md:w-56).
