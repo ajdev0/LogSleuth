@@ -43,6 +43,11 @@ DETECTORS = [
     Detector("api_key", re.compile(
         r"\b(?:AKIA[0-9A-Z]{16}|(?:sk|pk|api|key)[_-][A-Za-z0-9_-]{16,})\b"), 90),
     Detector("email", re.compile(r"\b[\w.+-]+@[\w-]+(?:\.[\w-]+)+\b"), 80),
+        # Precise location is personal data (it can reveal home or work). Matches a
+    # decimal after location keys, in query strings (lat=24.7) and JSON ("lat":24.7).
+    # Priority above cards and phones, which long coordinates were mistaken for.
+    Detector("geo", re.compile(
+        r'(?i)\b(?:lat|latitude|lng|lon|long|longitude)"?\s*[=:]\s*(?P<v>-?\d{1,3}\.\d+)'), 75),
     # Real cards start with 2-6 (issuer prefix) and are never preceded by "+";
     # this stops phone numbers like 001-564-217-0805 being labeled as cards.
     Detector("credit_card", re.compile(r"(?<![\d+])[2-6](?:[ -]?\d){12,18}(?!\d)"), 70,
@@ -69,9 +74,13 @@ def find_spans(text: str) -> list[tuple[int, int, str]]:
     found = []
     for det in DETECTORS:
         for m in det.pattern.finditer(text):
-            if det.validate and not det.validate(m.group()):
+            # A pattern with a named group "v" masks only that part (the value),
+            # keeping context like "latitude=" readable.
+            start, end = m.span("v") if "v" in det.pattern.groupindex else m.span()
+            value = text[start:end]
+            if det.validate and not det.validate(value):
                 continue
-            found.append((m.start(), m.end(), det.priority, det.kind))
+            found.append((start, end, det.priority, det.kind))
     found.sort(key=lambda s: (-s[2], s[0]))
     chosen: list[tuple[int, int, int, str]] = []
     for s in found:

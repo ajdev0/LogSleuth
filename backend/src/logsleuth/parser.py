@@ -1,7 +1,11 @@
-"""Turn raw log lines (JSON or plain text) into one standard LogRecord.
+"""Turn raw log lines into one standard LogRecord.
 
-Every later stage (redaction, storage, search, clustering, AI) works with
-LogRecord only, so format differences are handled once, here.
+Supported: plain text ("<ISO time> <LEVEL> <service> <message>"), JSON lines,
+Pino-style JSON (numeric levels, epoch-millisecond time), and any of these
+behind a Docker timestamp prefix ("docker logs --timestamps").
+
+Every later stage works with LogRecord only, so format differences are
+handled once, here.
 """
 from __future__ import annotations
 
@@ -9,7 +13,7 @@ import json
 import re
 from collections.abc import Iterator
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 
 
@@ -21,7 +25,7 @@ class LogRecord:
     level: str | None
     request_id: str | None
     message: str
-    raw: str      # the original line; contains PII until redacted
+    raw: str      # the original line (secret fields dropped); contains PII until redacted
     source: str   # file name the line came from
 
 
@@ -30,22 +34,51 @@ PLAIN = re.compile(
     r"^(?P<ts>\d{4}-\d{2}-\d{2}T\S+)\s+(?P<level>[A-Za-z]+)\s+"
     r"(?P<service>[\w.-]+)\s+(?P<msg>.*)$"
 )
+# "docker logs --timestamps" puts an RFC 3339 time (nanoseconds, Z) before each line.
+DOCKER_PREFIX = re.compile(r"^(?P<ts>\d{4}-\d{2}-\d{2}T[\d:.]+Z)\s(?P<rest>.*)$")
 REQ_ID = re.compile(r"\b(?:req|request_id)=(?P<rid>[\w-]+)")
 
 # Apps spell levels differently; normalize so filters work across services.
 LEVEL_ALIASES = {"WARNING": "WARN", "ERR": "ERROR", "CRITICAL": "FATAL"}
 
+# JSON keys whose values are secrets our pattern detectors can't recognize
+# (session cookies, bearer tokens, passwords). Matched as substrings, so
+# "x-auth-token" is caught too; dropping a harmless field is the safe mistake.
+SECRET_KEY_PARTS = ("authorization", "cookie", "password", "passwd", "secret",
+                    "token", "api_key", "apikey", "x-api-key")
+
+
+def _drop_secrets(value):
+    """Replace values under secret-looking keys with "[dropped]", at any depth."""
+    if isinstance(value, dict):
+        return {k: "[dropped]" if any(p in k.lower() for p in SECRET_KEY_PARTS)
+                else _drop_secrets(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_drop_secrets(v) for v in value]
+    return value
+
 
 def _ts(value) -> datetime | None:
+    if isinstance(value, (int, float)):
+        # Epoch time: milliseconds (Pino, JavaScript) if huge, otherwise seconds.
+        seconds = value / 1000 if value > 1e11 else value
+        return datetime.fromtimestamp(seconds, tz=UTC)
     try:
-        return datetime.fromisoformat(value)
+        return datetime.fromisoformat(value)  # Python 3.11+ handles "Z" and nanoseconds
     except (TypeError, ValueError):
         return None
 
 
 def _level(value) -> str | None:
-    if not value:
+    if value is None or value == "":
         return None
+    if isinstance(value, (int, float)):
+        # Pino and Bunyan: 10 trace, 20 debug, 30 info, 40 warn, 50 error, 60 fatal.
+        for threshold, name in ((60, "FATAL"), (50, "ERROR"), (40, "WARN"),
+                                (30, "INFO"), (20, "DEBUG")):
+            if value >= threshold:
+                return name
+        return "TRACE"
     v = str(value).upper()
     return LEVEL_ALIASES.get(v, v)
 
@@ -55,26 +88,56 @@ def _rid(text: str) -> str | None:
     return m["rid"] if m else None
 
 
+def _parse_json(body: str, source: str) -> LogRecord | None:
+    """Parse a JSON log line, or return None if it isn't valid JSON."""
+    try:
+        d = json.loads(body)
+    except json.JSONDecodeError:
+        return None
+    if not isinstance(d, dict):
+        return None
+    d = _drop_secrets(d)
+    req = d.get("req") if isinstance(d.get("req"), dict) else {}
+    res = d.get("res") if isinstance(d.get("res"), dict) else {}
+    err = d.get("err") if isinstance(d.get("err"), dict) else {}
+
+    # Build a readable message: the log text plus key request/error details,
+    # so similar failures cluster together and the AI can see what happened.
+    parts = [str(d.get("msg") or d.get("message") or "")]
+    if req.get("method"):
+        parts.append(f"{req['method']} {req.get('url', '')}")
+    if res.get("statusCode"):
+        parts.append(str(res["statusCode"]))
+    if err.get("message"):
+        parts.append(f"{err.get('type', 'Error')}: {err['message']}")
+    message = " ".join(p for p in parts if p)
+
+    return LogRecord(
+        ts=_ts(d.get("ts") or d.get("time") or d.get("timestamp")),
+        service=d.get("service") or d.get("name") or Path(source).stem,
+        level=_level(d.get("level")),
+        request_id=d.get("request_id") or req.get("id") or d.get("reqId") or _rid(message),
+        message=message,
+        raw=json.dumps(d),  # the cleaned JSON, never the original with secrets
+        source=source,
+    )
+
+
 def parse_line(line: str, source: str) -> LogRecord:
-    """Parse one line. Tries JSON first (cheap and exact), then plain text."""
+    """Parse one line. Strips a Docker prefix, then tries JSON, then plain text."""
     line = line.rstrip("\n")
+    outer_ts, body = None, line
+    m = DOCKER_PREFIX.match(line)
+    if m:
+        outer_ts, body = _ts(m["ts"]), m["rest"]
 
-    if line.lstrip().startswith("{"):
-        try:
-            d = json.loads(line)
-        except json.JSONDecodeError:
-            pass  # looked like JSON but isn't; fall through to plain text
-        else:
-            msg = str(d.get("msg") or d.get("message") or "")
-            return LogRecord(
-                ts=_ts(d.get("ts") or d.get("timestamp")),
-                service=d.get("service"),
-                level=_level(d.get("level")),
-                request_id=d.get("request_id") or _rid(msg),
-                message=msg, raw=line, source=source,
-            )
+    if body.lstrip().startswith("{"):
+        rec = _parse_json(body, source)
+        if rec:
+            rec.ts = rec.ts or outer_ts
+            return rec
 
-    m = PLAIN.match(line)
+    m = PLAIN.match(body)
     if m:
         return LogRecord(
             ts=_ts(m["ts"]), service=m["service"], level=_level(m["level"]),
@@ -83,7 +146,8 @@ def parse_line(line: str, source: str) -> LogRecord:
 
     # Unknown format: keep the line rather than drop it. An unparseable
     # line might be the one that explains the outage.
-    return LogRecord(None, None, None, _rid(line), line, line, source)
+    service = Path(source).stem if outer_ts else None
+    return LogRecord(outer_ts, service, None, _rid(body), body, line, source)
 
 
 def parse_file(path: Path) -> Iterator[LogRecord]:

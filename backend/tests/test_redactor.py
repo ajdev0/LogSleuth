@@ -41,3 +41,15 @@ def test_timestamps_are_not_redacted():
 def test_request_ids_are_not_redacted():
     out = Redactor(KEY).redact("POST /api/checkout 200 req=r-47378190")
     assert out.endswith("req=r-47378190")
+
+def test_gps_coordinates_in_query_strings():
+    out = Redactor(KEY).redact("GET /search?latitude=24.7136123&longitude=46.6753456 200")
+    assert out.count("<geo:") == 2
+    assert "latitude=" in out and out.endswith(" 200")  # key and status code stay readable
+    assert "<phone:" not in out and "<credit_card:" not in out
+
+
+def test_gps_coordinates_in_json():
+    out = Redactor(KEY).redact('{"lat": 24.713612345678901, "lng":46.67534}')
+    assert out.count("<geo:") == 2
+    assert "<credit_card:" not in out
