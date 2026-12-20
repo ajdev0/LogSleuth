@@ -4,6 +4,7 @@ Each incident type has a known root cause, so the AI's answers can be graded.
   db_timeout        DB connection pool exhausted -> insert timeouts -> gateway 500s
   payment_provider  external payment provider times out -> gateway 502s
   bad_config        deploy v2.3.1 lost an API key (logged once) -> 401s -> gateway 500s
+  two_unrelated     SMS codes fail (day 1), maps quota runs out (day 2); no link between them
 
 --noise adds unrelated warnings and errors, like real systems produce, so the
 real cause must be found among distractions.
@@ -17,7 +18,7 @@ from pathlib import Path
 from faker import Faker
 
 fake = Faker()
-INCIDENTS = ["none", "db_timeout", "payment_provider", "bad_config"]
+INCIDENTS = ["none", "db_timeout", "payment_provider", "bad_config", "two_unrelated"]
 
 # (service, level, message maker): background problems unrelated to any incident.
 NOISE = [
@@ -85,8 +86,15 @@ def main():
     inc_end = inc_start + timedelta(minutes=3)
     config_error_logged = False
 
+    # two_unrelated: logs span ~2 days, with two independent problems a day apart.
+    spread = a.incident == "two_unrelated"
+    sms_start, sms_end = t + timedelta(hours=3), t + timedelta(hours=9)        # day 1
+    maps_start, maps_end = t + timedelta(hours=30), t + timedelta(hours=32)    # day 2
+
     for _ in range(a.requests):
-        t += timedelta(milliseconds=random.randint(200, 900))
+        # Normal: a request every 0.2-0.9 s. two_unrelated: every 1-3 min, so logs span days.
+        t += timedelta(milliseconds=random.randint(60000, 180000) if spread
+                       else random.randint(200, 900))
         rid = f"r-{random.getrandbits(32):08x}"
         email = plant("email", fake.email(), "gateway.log")
         ip = plant("ip", fake.ipv4_public(), "gateway.log")
@@ -121,6 +129,18 @@ def main():
             jlog(api, t, "checkout-api", "ERROR", rid,
                  "Payment step failed: payments returned 401")
             gw.write(f"{iso(t)} ERROR gateway POST /api/checkout 500 "
+                     f"req={rid} user={email} ip={ip}\n")
+
+        elif spread and sms_start <= t <= sms_end and random.random() < 0.6:
+            jlog(api, t, "auth", "ERROR", rid,
+                 "Unable to send verification code: SMS gateway returned 503")
+            gw.write(f"{iso(t)} ERROR gateway POST /api/auth/verify 503 "
+                     f"req={rid} user={email} ip={ip}\n")
+
+        elif spread and maps_start <= t <= maps_end and random.random() < 0.6:
+            jlog(api, t, "maps", "ERROR", rid,
+                 "Directions request failed: provider quota exceeded")
+            gw.write(f"{iso(t)} ERROR gateway GET /api/routes 502 "
                      f"req={rid} user={email} ip={ip}\n")
 
         else:
