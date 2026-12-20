@@ -19,6 +19,8 @@ Run: `cd backend && uv run --env-file .env python evals/answers.py` (needs Ollam
 | 2026-12-20 | qwen3.5:4b + nomic-embed-text | overview, counts sorted in code, duplicates merged by request ID, 700-token cap | 2/3 runs | | | Counts right for top 2; one answer had no citations; smaller problems still showed line counts ("4 occurrences (19x total)"); 65–92 s |
 | 2026-12-20 | qwen3.5:4b + nomic-embed-text | incident + targeted, same code | 3/3, 3/3 | 3/3 | 3/3 | No regression (noise 0.3 and clean); targeted 3/3 |
 | 2026-12-20 | qwen3.5:4b + nomic-embed-text | overview, JSON schema reply, code writes counts and times | **3/3 runs** | | | All 11 checks, incl. each problem citing its own lines; 30–35 s per answer |
+| 2026-12-21 | qwen3.5:4b + nomic-embed-text | baseline after the ask.py restructuring: incident + targeted, 1 run | 3/3, 3/3 | 3/3 | 3/3 | No regression. Known slips still there: db_timeout answer blames background cache noise; email answer lists checkout's 500s as its impact |
+| 2026-12-21 | qwen3.5:4b + nomic-embed-text | overview, errors ranked before warnings | **1/1 run** | | | Top 5 now all ERROR (SMS, maps, SMTP, index refresh, metrics); 40 s |
 
 ## Retrieval evals (`evals/retrieval.py`, bad_config + noise 0.3 + confusers, 22 issues)
 

@@ -96,6 +96,17 @@ def test_answers_have_a_length_cap():
     assert llm._payload("m", [], False, False)["options"]["num_predict"] == llm.MAX_ANSWER_TOKENS
 
 
+def test_overview_ranks_errors_before_more_frequent_warnings(monkeypatch):
+    from logsleuth import ask, store
+    con = store.connect(":memory:")
+    for level, msg, n in (("WARN", "Job took too long", 9), ("ERROR", "SMTP timeout", 3)):
+        for k in range(n):
+            con.execute("INSERT INTO logs VALUES (now(), 'svc', ?, ?, ?, '', 'x', 'r')",
+                        [level, f"r-{msg[:3]}{k}", msg])
+    suspects = ask.gather_context(con, "What are the most frequent errors?")[0]
+    assert [(i.level, i.count) for i in suspects] == [("ERROR", 3), ("WARN", 9)]
+
+
 def test_overview_evidence_is_counted_and_merged_in_code(monkeypatch):
     from logsleuth import ask, store
     con = store.connect(":memory:")

@@ -158,24 +158,43 @@ def unsupported_claims(low: str, forbidden: list[str]) -> list[str]:
             if any(w in s for w in forbidden) and not DENIES_LINK.search(s)]
 
 
+def _biggest(issues, words: list[str]):
+    matches = [i for i in issues if any(w in i.template.lower() for w in words)]
+    return max(matches, key=lambda i: i.count, default=None)
+
+
 def true_counts(con, problems: dict[str, list[str]]) -> dict[str, int]:
     """Each problem's real total: the biggest issue whose template has one of its words."""
     issues = build_issues(store.rows_for_issues(con))
-    return {name: max((i.count for i in issues if any(w in i.template.lower() for w in words)),
-                      default=0)
+    return {name: (b.count if (b := _biggest(issues, words)) else 0)
             for name, words in problems.items()}
 
 
-def wrong_order(low: str, problems: dict[str, list[str]], counts: dict[str, int]) -> list[str]:
-    """Problems mentioned (by first mention) before one that really happened more often."""
+def true_warnings(con, problems: dict[str, list[str]]) -> list[str]:
+    """The problems that are warnings, not errors (listed after all errors)."""
+    issues = build_issues(store.rows_for_issues(con))
+    return [name for name, words in problems.items()
+            if (b := _biggest(issues, words)) and b.level == "WARN"]
+
+
+def wrong_order(low: str, problems: dict[str, list[str]], counts: dict[str, int],
+                warnings: list[str] = ()) -> list[str]:
+    """Problems mentioned before one that should come first: errors before warnings,
+    then the more frequent first."""
+    def rank(name):
+        return (name not in warnings, counts[name])
+
+    def label(name):
+        return f"{name} ({counts[name]}x{' WARN' if name in warnings else ''})"
+
     mentioned = sorted((_first(low, words), name) for name, words in problems.items()
                        if _first(low, words) >= 0)
-    return [f"{a} ({counts[a]}x) before {b} ({counts[b]}x)"
-            for (_, a), (_, b) in pairwise(mentioned) if counts[a] < counts[b]]
+    return [f"{label(a)} before {label(b)}"
+            for (_, a), (_, b) in pairwise(mentioned) if rank(a) < rank(b)]
 
 
 def grade(text: str, n_lines: int, scenario: dict, counts: dict[str, int] | None = None,
-          problems: list[dict] | None = None):
+          problems: list[dict] | None = None, warnings: list[str] = ()):
     """problems (overview answers): per problem, its own evidence lines and those cited."""
     low = text.lower()
     missing_cause = _missing(low, scenario["cause"])
@@ -191,7 +210,7 @@ def grade(text: str, n_lines: int, scenario: dict, counts: dict[str, int] | None
         checks["most frequent first"] = 0 <= pos[0] < pos[1]
     if counts:
         keywords = scenario["problems"]
-        out_of_order = wrong_order(low, keywords, counts)
+        out_of_order = wrong_order(low, keywords, counts, warnings)
         checks["problems in true order"] = not out_of_order
         for item in out_of_order:
             print(f"  out of order: {item}")
@@ -228,13 +247,14 @@ def grade(text: str, n_lines: int, scenario: dict, counts: dict[str, int] | None
 
 
 def save_result(path: Path, scenario: dict, noise: float, result: ask.Answer, checks: dict,
-                counts: dict[str, int] | None = None):
+                counts: dict[str, int] | None = None, warnings: list[str] = ()):
     """Append one answer, with everything grade() needs to score it again."""
     path.parent.mkdir(exist_ok=True)
     with path.open("a") as f:
         f.write(json.dumps({"incident": scenario["incident"], "noise": noise,
                             "question": scenario["question"], "answer": result.text,
                             "n_lines": len(result.lines), "counts": counts,
+                            "warnings": list(warnings),
                             "problems": result.problems,
                             "checks": checks}) + "\n")
 
@@ -260,10 +280,11 @@ def main() -> int:
             result = ask.answer(con, s["question"])
             seconds = time.time() - start
             counts = true_counts(con, s["problems"]) if "problems" in s else None
+            warnings = true_warnings(con, s["problems"]) if "problems" in s else []
             con.close()
         checks, missing_cause, missing_impact = grade(result.text, len(result.lines), s, counts,
-                                                      result.problems)
-        save_result(results, s, noise, result, checks, counts)
+                                                      result.problems, warnings)
+        save_result(results, s, noise, result, checks, counts, warnings)
         ok = all(checks.values())
         passed += ok
         impact = "complete" if not missing_impact else f"missing {missing_impact}"

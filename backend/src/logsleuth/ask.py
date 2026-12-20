@@ -31,6 +31,7 @@ LEVEL_WEIGHT = {"FATAL": 100, "ERROR": 10, "WARN": 5}
 TIMING_BONUS = 50
 SUSPECTS, RELATED = 5, 3  # evidence budget: small models can only read so much
 OVERVIEW_TOP = 5  # problems listed for overview questions
+ERROR_LEVELS = ("ERROR", "FATAL")
 
 
 @dataclass
@@ -117,11 +118,14 @@ def _overview(con) -> list[Issue]:
     """The most frequent distinct problems, counted and sorted in code.
 
     Counting and sorting are facts, so code does them; the model only explains.
-    Duplicates of the same failing requests are folded together first.
+    Duplicates of the same failing requests are folded together first. Errors
+    come first by count, as the question asks about errors; warnings fill any
+    remaining slots, still labeled WARN.
     """
     issues = build_issues(store.rows_for_issues(con, request_ids=True))
     merged = merge_shared_requests(issues)
-    return sorted(merged, key=lambda i: i.count, reverse=True)[:OVERVIEW_TOP]
+    ranked = sorted(merged, key=lambda i: (i.level in ERROR_LEVELS, i.count), reverse=True)
+    return ranked[:OVERVIEW_TOP]
 
 
 def gather_context(con, question: str):

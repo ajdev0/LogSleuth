@@ -105,6 +105,16 @@ def test_each_problem_must_cite_its_own_lines():
     assert not grade(CLEAN, 24, OVERVIEW_SCENARIO, COUNTS, uncited)[0]["every problem cites a line"]
 
 
+def test_errors_come_before_more_frequent_warnings():
+    warnings = ["cleanup", "slow query"]
+    errors_first = "SMS 111x [1]. Directions 38x [2]. SMTP 18x [3]. Cleanup-sessions 19x [4]."
+    assert grade(errors_first, 5, OVERVIEW_SCENARIO, COUNTS, None, warnings)[0][
+        "problems in true order"]
+    by_count = "SMS 111x [1]. Directions 38x [2]. Cleanup-sessions 19x [4]. SMTP 18x [3]."
+    assert not grade(by_count, 5, OVERVIEW_SCENARIO, COUNTS, None, warnings)[0][
+        "problems in true order"]
+
+
 def test_counts_are_only_checked_when_known():
     assert "real counts" not in grade(CLEAN, 24, OVERVIEW_SCENARIO)[0]
 
