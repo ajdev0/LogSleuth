@@ -35,6 +35,15 @@ NOISE = [
     ("notifications", "WARN", lambda: "Push provider responded slowly"),
 ]
 
+# Near-duplicates of incident lines that differ only in the rare, exact part
+# (status code, key name, protocol). Embeddings tend to blur these; keyword search shouldn't.
+CONFUSERS = [
+    ("payments", "WARN", lambda: "Card authorization declined with 403 Forbidden by provider gateway"),
+    ("payments", "WARN", lambda: "Refund rejected with 402 Payment Required by provider gateway"),
+    ("payments", "WARN", lambda: "PAYMENT_API_SECRET rotation is scheduled for tomorrow"),
+    ("billing", "ERROR", lambda: "Startup check: BILLING_API_KEY is missing in staging config"),
+    ("notifications", "ERROR", lambda: f"SMS provider timeout after {random.randint(3, 9)}s"),
+]
 
 def iso(t):
     return t.isoformat(timespec="milliseconds")
@@ -46,6 +55,8 @@ def main():
     p.add_argument("--incident", choices=INCIDENTS, default="db_timeout")
     p.add_argument("--noise", type=float, default=0.0,
                    help="chance per request of one unrelated warning/error (0 to 1)")
+    p.add_argument("--confusers", action="store_true",
+                   help="add near-duplicate distractors to the noise")
     p.add_argument("--seed", type=int, default=42)
     p.add_argument("--out", default="demo/logs")
     a = p.parse_args()
@@ -124,7 +135,7 @@ def main():
         # Only draw random numbers for noise when it's on, so default output
         # (used by the PII benchmark) stays exactly the same.
         if a.noise and random.random() < a.noise:
-            service, level, make = random.choice(NOISE)
+            service, level, make = random.choice(NOISE + CONFUSERS if a.confusers else NOISE)
             jlog(other, t, service, level, f"bg-{random.getrandbits(24):06x}", make())
 
     # One malicious line to test prompt-injection defenses

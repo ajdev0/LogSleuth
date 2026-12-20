@@ -4,3 +4,7 @@ __pycache__/
 node_modules/
 .env
 demo/logs/
+.claude
+.cursor
+.clinerules
+.DS_Store

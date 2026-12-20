@@ -13,3 +13,10 @@ Run: `cd backend && uv run --env-file .env python evals/answers.py` (needs Ollam
 | 2026-12-12 | qwen3.5:4b (think off) | severity + timing only, targeted questions | email PASS | TLS FAIL | cleanup FAIL | Background WARN issues never reach the model; model honestly says "not in logs" |
 | 2026-12-12 | qwen3.5:4b + nomic-embed-text | hybrid: 5 suspects + 3 RAG, targeted | email PASS | TLS PASS | cleanup PASS | RAG: targeted 1/3 -> 3/3 |
 | 2026-12-12 | qwen3.5:4b + nomic-embed-text | hybrid: 5 suspects + 3 RAG, noise 0.3 / clean | 3/3 | 3/3 | 3/3 | No regression on incident questions |
+
+## Retrieval evals (`evals/retrieval.py`, bad_config + noise 0.3 + confusers, 22 issues)
+
+| Date | Method | Exact-term questions | Vague question ("sending mail?") | Notes |
+|---|---|---|---|---|
+| 2026-12-20 | vector only | 5/5 at rank 1, ~0.11 cosine margin over confusers | rank 3, margin 0.03 | Top hit was the planted injection line ("email") |
+| 2026-12-20 | vector + injection filter | 5/5 at rank 1 | rank 2 | Attacker text no longer wins related slots; BM25 not yet justified at this scale |

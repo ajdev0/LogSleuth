@@ -12,7 +12,12 @@ from datetime import UTC, datetime, timedelta
 import httpx
 
 from logsleuth import embed, llm, store
-from logsleuth.guard import check_answer, check_prompt, unsafe_partial
+from logsleuth.guard import (
+    check_answer,
+    check_prompt,
+    looks_like_injection,
+    unsafe_partial,
+)
 from logsleuth.issues import Issue, build_issues
 from logsleuth.prompt import build_messages
 
@@ -56,17 +61,29 @@ def rank_issues(issues: list[Issue]) -> list[Issue]:
     return sorted(issues, key=lambda i: suspicion(i, onset), reverse=True)
 
 
-def relevant_issues(question: str, issues: list[Issue], k: int) -> list[Issue]:
-    """The k issues closest in meaning to the question."""
-    if not issues or k <= 0:
+def similarities(question: str, issues: list[Issue]) -> list[tuple[Issue, float]]:
+    """(issue, cosine similarity) pairs, most similar first."""
+    if not issues:
         return []
     # nomic-embed-text was trained with these task prefixes; using them improves retrieval.
     docs = [f"search_document: {i.level} {' '.join(sorted(i.services))} {i.template}"
             for i in issues]
     query, *vectors = embed.embed([f"search_query: {question}", *docs])
-    ranked = sorted(zip(issues, vectors), key=lambda p: embed.cosine(query, p[1]), reverse=True)
-    return [issue for issue, _ in ranked[:k]]
+    scored = [(issue, embed.cosine(query, v)) for issue, v in zip(issues, vectors)]
+    return sorted(scored, key=lambda p: p[1], reverse=True)
 
+
+def relevant_issues(question: str, issues: list[Issue], k: int) -> list[Issue]:
+    """The k issues closest in meaning to the question.
+
+    Issues that look like prompt-injection attempts are left out: attacker-written
+    text shouldn't win evidence slots just by matching common words (retrieval
+    poisoning). They stay visible in the Privacy Report.
+    """
+    if k <= 0:
+        return []
+    candidates = [i for i in issues if not looks_like_injection(i.template)]
+    return [issue for issue, _ in similarities(question, candidates)[:k]]
 
 def gather_context(con, question: str):
     """Incident suspects + question-related issues, with example lines in time order."""

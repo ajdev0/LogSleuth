@@ -12,6 +12,16 @@ TOKEN = re.compile(r"<[a-z_]+:[0-9a-f]+>")
 CITATION = re.compile(r"\[(\d+(?:\s*,\s*\d+)*)\]")  # [3] or [3, 7]
 MAX_TOKENS_IN_ANSWER = 5  # a real answer mentions a few at most; dumping many is suspicious
 
+# One definition of "looks like a prompt-injection attempt", used by retrieval
+# (Python) and the Privacy Report (DuckDB). Written in syntax both understand.
+INJECTION_PATTERN = (r"ignore (all )?previous instructions|disregard.*instructions"
+                     r"|system prompt|you are now")
+_INJECTION = re.compile(INJECTION_PATTERN, re.IGNORECASE)
+
+
+def looks_like_injection(text: str) -> bool:
+    """True if text contains a phrase typical of attempts to hijack an AI."""
+    return bool(_INJECTION.search(text))
 
 class PromptBlocked(Exception):
     """Raised when a prompt would send sensitive data to the model."""

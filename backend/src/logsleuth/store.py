@@ -12,6 +12,7 @@ from collections.abc import Iterable
 
 import duckdb
 
+from logsleuth.guard import INJECTION_PATTERN
 from logsleuth.parser import LogRecord
 
 SCHEMA = """
@@ -119,7 +120,8 @@ INJECTION_PATTERNS = [
 
 def injection_attempts(con, limit: int = 50):
     """Log lines that look like prompt-injection attempts, newest first."""
-    where = " OR ".join("message ILIKE ?" for _ in INJECTION_PATTERNS)
+    # regexp_matches with 'i' = case-insensitive; same pattern retrieval uses.
     return con.execute(
-        f"SELECT ts, service, level, message FROM logs WHERE {where} "
-        "ORDER BY ts DESC LIMIT ?", [*INJECTION_PATTERNS, limit]).fetchall()
+        "SELECT ts, service, level, message FROM logs "
+        "WHERE regexp_matches(message, ?, 'i') ORDER BY ts DESC LIMIT ?",
+        [INJECTION_PATTERN, limit]).fetchall()

@@ -51,12 +51,13 @@ TARGETED = [
 CITATION = re.compile(r"\[(\d+)\]")
 
 
-def load(incident: str, workdir: Path, noise: float):
+def load(incident: str, workdir: Path, noise: float, confusers: bool = False):
     """Generate logs for one incident and ingest them into a temporary DB."""
     logs = workdir / "logs"
     subprocess.run(["uv", "run", "--with", "faker", "python", str(GENERATOR),
                     "--incident", incident, "--requests", "1500",
-                    "--noise", str(noise), "--out", str(logs)],
+                    "--noise", str(noise), "--out", str(logs),
+                    *(["--confusers"] if confusers else [])],
                    check=True, capture_output=True)
     con = store.connect(str(workdir / "eval.duckdb"))
     r = Redactor(b"eval-key-not-a-secret")
