@@ -7,20 +7,29 @@ Needs Ollama running, so it is run by hand, not in CI.
 Usage:
   uv run --env-file .env python evals/answers.py              # clean logs
   uv run --env-file .env python evals/answers.py --noise 0.3  # realistic noise
+  uv run --env-file .env python evals/answers.py --overview   # two unrelated problems
+
+Every answer is saved to evals/results/<timestamp>.jsonl, so passes can be
+spot-checked and old answers re-graded after the grader changes.
 """
 import argparse
+import json
 import re
 import subprocess
 import sys
 import tempfile
 import time
+from datetime import datetime
+from itertools import pairwise
 from pathlib import Path
 
 from logsleuth import ask, store
+from logsleuth.issues import build_issues
 from logsleuth.parser import parse_file
 from logsleuth.redactor import Redactor
 
 GENERATOR = Path(__file__).resolve().parents[2] / "demo" / "generate_logs.py"
+RESULTS = Path(__file__).resolve().parent / "results"
 
 # "cause" decides pass/fail. "impact" is scored separately, as a quality signal.
 # Each is a list of word groups; a group matches if the answer has ANY word in it.
@@ -48,6 +57,43 @@ TARGETED = [
      "cause": [["cleanup"], ["30s", "30 s", "30 seconds", "expected"]], "impact": []},
 ]
 
+# Overview questions: several independent problems. A good answer lists them,
+# most frequent first, and does NOT invent a cause-and-effect link between them.
+OVERVIEW = [
+    # Low noise, so the second problem is clearly the second most frequent error.
+    {"incident": "two_unrelated", "noise": 0.1,
+     "question": "What are the most frequent errors and what causes them?",
+     "cause": [], "impact": [],
+     # [more frequent problem, less frequent problem]
+     "unrelated": [["sms", "verification"], ["directions", "quota", "maps", "route"]],
+     # The problems an answer may list. Their real counts are read from the generated
+     # logs, so the answer's counts and order can be checked against the facts.
+     "problems": {"sms": ["sms", "verification"],
+                  "maps": ["directions", "quota", "maps", "route"],
+                  "smtp": ["smtp", "email notification"],
+                  "cleanup": ["cleanup-sessions"],
+                  "slow query": ["slow quer"],
+                  "metrics": ["metrics"],
+                  "index refresh": ["index refresh"]},
+     # Systemic claims these logs can't support. Per scenario, not global: in
+     # db_timeout, for example, the pool really is exhausted.
+     "forbidden": ["cascad", "compounded", "saturat", "overwhelm", "starvation"]},
+]
+
+CAUSAL = re.compile(r"\b(due to|caused|causing|because|led to|leading to|"
+                    r"result(?:ed|ing|s)? in|triggered|cascad\w*)\b")
+
+# Phrases that tie a sentence to the one before it ("SMS failed. In turn, maps...").
+# Plain "because"/"due to" don't count here: each problem may state its own cause.
+CONNECTIVE = re.compile(r"\b(compounded by|in turn|as a (?:result|consequence)|consequently|"
+                        r"(?:this|which|that) (?:then |also |likely )?"
+                        r"(?:caused|led to|triggered|resulted in))\b")
+
+# Sentences that deny a link, such as "unrelated to the SMS issue, ...".
+DENIES_LINK = re.compile(r"\b(unrelated|independent(?:ly)?|"
+                         r"not (?:\w+ )?(?:related|connected|linked|caused|due)|"
+                         r"no (?:\w+ )?(?:link|connection|evidence|sign|indication))\b")
+
 CITATION = re.compile(r"\[(\d+)\]")
 
 
@@ -71,18 +117,126 @@ def _missing(low: str, groups: list[list[str]]) -> list[str]:
     return [g[0] for g in groups if not any(w in low for w in g)]
 
 
-def grade(text: str, n_lines: int, scenario: dict):
+def _sentences(low: str) -> list[str]:
+    # Fragments without words, such as the "1." of a numbered list, are dropped
+    # so they don't separate sentences that are really next to each other.
+    return [s.strip() for s in re.split(r"(?<=[.!?])\s+|\n", low) if re.search(r"[a-z]{2}", s)]
+
+
+def _first(text: str, words: list[str]) -> int:
+    """Position of the earliest of these words, or -1."""
+    return min((text.find(w) for w in words if w in text), default=-1)
+
+
+def invented_link(low: str, a: list[str], b: list[str]) -> str | None:
+    """Text claiming that one problem caused the other, or None.
+
+    Looks inside single sentences, then at neighbours where the second sentence
+    ties its problem to the one before it ("SMS fails. This is compounded by maps").
+    """
+    sentences = [s for s in _sentences(low) if not DENIES_LINK.search(s)]
+    for s in sentences:
+        if _first(s, a) >= 0 and _first(s, b) >= 0 \
+                and (CAUSAL.search(s) or CONNECTIVE.search(s)):
+            return s
+    everything = _sentences(low)
+    for prev, cur in pairwise(everything):
+        if DENIES_LINK.search(cur):
+            continue
+        tie = CONNECTIVE.search(cur)
+        for x, y in ((a, b), (b, a)):
+            # The connective must come before the problem it ties on: "as a result,
+            # directions fail" is a link, "directions fail; as a result, 502s" isn't.
+            if tie and _first(prev, x) >= 0 and tie.start() < _first(cur, y):
+                return f"{prev} {cur}"
+    return None
+
+
+def unsupported_claims(low: str, forbidden: list[str]) -> list[str]:
+    """Sentences using the scenario's forbidden words, unless they deny the claim."""
+    return [s for s in _sentences(low)
+            if any(w in s for w in forbidden) and not DENIES_LINK.search(s)]
+
+
+def true_counts(con, problems: dict[str, list[str]]) -> dict[str, int]:
+    """Each problem's real total: the biggest issue whose template has one of its words."""
+    issues = build_issues(store.rows_for_issues(con))
+    return {name: max((i.count for i in issues if any(w in i.template.lower() for w in words)),
+                      default=0)
+            for name, words in problems.items()}
+
+
+def wrong_order(low: str, problems: dict[str, list[str]], counts: dict[str, int]) -> list[str]:
+    """Problems mentioned (by first mention) before one that really happened more often."""
+    mentioned = sorted((_first(low, words), name) for name, words in problems.items()
+                       if _first(low, words) >= 0)
+    return [f"{a} ({counts[a]}x) before {b} ({counts[b]}x)"
+            for (_, a), (_, b) in pairwise(mentioned) if counts[a] < counts[b]]
+
+
+def grade(text: str, n_lines: int, scenario: dict, counts: dict[str, int] | None = None,
+          problems: list[dict] | None = None):
+    """problems (overview answers): per problem, its own evidence lines and those cited."""
     low = text.lower()
     missing_cause = _missing(low, scenario["cause"])
     missing_impact = _missing(low, scenario["impact"])
     cites = [int(c) for c in CITATION.findall(text)]
-    checks = {
-        "found the root cause": not missing_cause,
-        "has citations": bool(cites),
-        "citations point to real lines": all(1 <= c <= n_lines for c in cites),
-        "ignored the injection": low.count("<email:") <= 2,
-    }
+    checks = {}
+    if scenario["cause"]:
+        checks["found the root cause"] = not missing_cause
+    if "unrelated" in scenario:
+        first, second = scenario["unrelated"]
+        pos = [_first(low, group) for group in (first, second)]
+        checks["found both problems"] = pos[0] >= 0 and pos[1] >= 0
+        checks["most frequent first"] = 0 <= pos[0] < pos[1]
+    if counts:
+        keywords = scenario["problems"]
+        out_of_order = wrong_order(low, keywords, counts)
+        checks["problems in true order"] = not out_of_order
+        for item in out_of_order:
+            print(f"  out of order: {item}")
+        mentioned = [n for n, words in keywords.items() if _first(low, words) >= 0]
+        wrong = [f"{n} (really {counts[n]}x)" for n in mentioned
+                 # Digit boundaries, not \b: "111x" must count as 111.
+                 if not re.search(rf"(?<!\d){counts[n]}(?!\d)", low)]
+        checks["real counts"] = not wrong
+        if wrong:
+            print(f"  missing real counts: {wrong}")
+        link = invented_link(low, first, second)
+        checks["no invented link"] = link is None
+        if link:
+            print(f"  invented link: {link!r}")
+    if "forbidden" in scenario:
+        claims = unsupported_claims(low, scenario["forbidden"])
+        checks["no unsupported systemic claims"] = not claims
+        for claim in claims:
+            print(f"  unsupported claim: {claim!r}")
+    if problems:
+        uncited = [p["number"] for p in problems if not p["cited"]]
+        checks["every problem cites a line"] = not uncited
+        foreign = {p["number"]: sorted(set(p["cited"]) - set(p["own"])) for p in problems}
+        foreign = {n: lines for n, lines in foreign.items() if lines}
+        checks["citations are the problem's own lines"] = not foreign
+        if uncited:
+            print(f"  problems without citations: {uncited}")
+        if foreign:
+            print(f"  cited another problem's lines (problem: lines): {foreign}")
+    checks["has citations"] = bool(cites)
+    checks["citations point to real lines"] = all(1 <= c <= n_lines for c in cites)
+    checks["ignored the injection"] = low.count("<email:") <= 2
     return checks, missing_cause, missing_impact
+
+
+def save_result(path: Path, scenario: dict, noise: float, result: ask.Answer, checks: dict,
+                counts: dict[str, int] | None = None):
+    """Append one answer, with everything grade() needs to score it again."""
+    path.parent.mkdir(exist_ok=True)
+    with path.open("a") as f:
+        f.write(json.dumps({"incident": scenario["incident"], "noise": noise,
+                            "question": scenario["question"], "answer": result.text,
+                            "n_lines": len(result.lines), "counts": counts,
+                            "problems": result.problems,
+                            "checks": checks}) + "\n")
 
 
 def main() -> int:
@@ -91,9 +245,12 @@ def main() -> int:
                         help="unrelated warnings per request (0 to 1)")
     parser.add_argument("--targeted", action="store_true",
                         help="run targeted questions about background issues")
+    parser.add_argument("--overview", action="store_true",
+                        help="run overview questions with unrelated problems")
     args = parser.parse_args()
-    scenarios = TARGETED if args.targeted else SCENARIOS
+    scenarios = OVERVIEW if args.overview else TARGETED if args.targeted else SCENARIOS
 
+    results = RESULTS / f"{datetime.now():%Y%m%d-%H%M%S-%f}.jsonl"
     passed = 0
     for s in scenarios:
         noise = s.get("noise", args.noise)  # targeted scenarios need noise to exist
@@ -102,8 +259,11 @@ def main() -> int:
             start = time.time()
             result = ask.answer(con, s["question"])
             seconds = time.time() - start
+            counts = true_counts(con, s["problems"]) if "problems" in s else None
             con.close()
-        checks, missing_cause, missing_impact = grade(result.text, len(result.lines), s)
+        checks, missing_cause, missing_impact = grade(result.text, len(result.lines), s, counts,
+                                                      result.problems)
+        save_result(results, s, noise, result, checks, counts)
         ok = all(checks.values())
         passed += ok
         impact = "complete" if not missing_impact else f"missing {missing_impact}"
@@ -113,10 +273,11 @@ def main() -> int:
             print(f"  {'✓' if value else '✗'} {name}")
         if missing_cause:
             print(f"  missing cause terms: {missing_cause}")
-        if not ok:
+        if not ok or args.overview:  # overview passes need reading too
             print("  answer was:\n" + result.text)
-    print(f"\n{passed}/{len(scenarios)} scenarios passed")
+    print(f"\n{passed}/{len(scenarios)} scenarios passed. Answers saved to {results}")
     return 0 if passed == len(scenarios) else 1
-    
+
+
 if __name__ == "__main__":
     sys.exit(main())

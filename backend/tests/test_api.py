@@ -119,3 +119,18 @@ def test_ask_stream_stops_and_withholds_injection(client, monkeypatch):
     tokens = [e for e in events if e["type"] == "token"]
     assert len(tokens) <= 5          # streaming stopped early
     assert "withheld" in events[-1]["answer"]
+
+
+def test_overview_stream_sends_evidence_then_one_rendered_final(client, monkeypatch):
+    sent = {}
+
+    def chat(messages, schema=None):
+        sent["schema"] = schema
+        return '{"problems": [{"number": 1, "cause": "The database is slow.", "citations": [1]}]}'
+
+    monkeypatch.setattr(ask_module.llm, "chat", chat)
+    r = client.post("/ask/stream", json={"question": "What are the most frequent errors?"})
+    events = sse_events(r.text)
+    assert [e["type"] for e in events] == ["evidence", "final"]  # JSON isn't streamed
+    assert sent["schema"] is ask_module.OVERVIEW_SCHEMA
+    assert "Likely cause: The database is slow. [1]" in events[-1]["answer"]

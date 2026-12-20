@@ -16,7 +16,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
 from logsleuth import store
-from logsleuth.ask import answer, prepare, stream_tokens
+from logsleuth.ask import answer, prepare, stream_answer
 from logsleuth.guard import PromptBlocked
 from logsleuth.issues import build_issues
 
@@ -161,16 +161,16 @@ def ask_stream(body: AskIn, con: Con):
     # Do all database work and the input guard BEFORE streaming starts, so a
     # blocked prompt still gets a proper 422 and no connection is held open.
     try:
-        messages, lines = prepare(con, body.question)
+        prepared = prepare(con, body.question)
     except PromptBlocked as e:
         raise HTTPException(status_code=422, detail=str(e)) from e
     evidence = [LogLine(ts=r[0], service=r[1], level=r[2], message=r[3]).model_dump(mode="json")
-                for r in lines]
+                for r in prepared.lines]
 
     def events():
         yield _sse({"type": "evidence", "evidence": evidence})
         try:
-            for event in stream_tokens(messages, len(lines)):
+            for event in stream_answer(prepared):
                 yield _sse(event)
         except httpx.HTTPError:
             # The status code is already sent, so report the failure as an event.

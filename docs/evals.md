@@ -13,6 +13,12 @@ Run: `cd backend && uv run --env-file .env python evals/answers.py` (needs Ollam
 | 2026-12-12 | qwen3.5:4b (think off) | severity + timing only, targeted questions | email PASS | TLS FAIL | cleanup FAIL | Background WARN issues never reach the model; model honestly says "not in logs" |
 | 2026-12-12 | qwen3.5:4b + nomic-embed-text | hybrid: 5 suspects + 3 RAG, targeted | email PASS | TLS PASS | cleanup PASS | RAG: targeted 1/3 -> 3/3 |
 | 2026-12-12 | qwen3.5:4b + nomic-embed-text | hybrid: 5 suspects + 3 RAG, noise 0.3 / clean | 3/3 | 3/3 | 3/3 | No regression on incident questions |
+| 2026-12-20 | qwen3.5:4b + nomic-embed-text | overview question, two unrelated incidents, noise 0.3 | 3/3 runs (first grader) | | | False pass: reading a passing answer showed an invented cascade between the two incidents; grader then fixed and unit-tested |
+| 2026-12-20 | qwen3.5:4b + nomic-embed-text | overview, fixed grader, noise 0.1 | 0/3 runs | | | Honest failure: all three answers invent causation ("compounded by", "cascading") |
+| 2026-12-20 | qwen3.5:4b + nomic-embed-text | overview, dates + causation rule + overview format | 1/1 run (graded pass) | | | Links gone, but counts wrong (4 and 2 instead of 111 and 38): the model counted example lines; 143 s |
+| 2026-12-20 | qwen3.5:4b + nomic-embed-text | overview, counts sorted in code, duplicates merged by request ID, 700-token cap | 2/3 runs | | | Counts right for top 2; one answer had no citations; smaller problems still showed line counts ("4 occurrences (19x total)"); 65–92 s |
+| 2026-12-20 | qwen3.5:4b + nomic-embed-text | incident + targeted, same code | 3/3, 3/3 | 3/3 | 3/3 | No regression (noise 0.3 and clean); targeted 3/3 |
+| 2026-12-20 | qwen3.5:4b + nomic-embed-text | overview, JSON schema reply, code writes counts and times | **3/3 runs** | | | All 11 checks, incl. each problem citing its own lines; 30–35 s per answer |
 
 ## Retrieval evals (`evals/retrieval.py`, bad_config + noise 0.3 + confusers, 22 issues)
 
