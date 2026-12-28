@@ -1,9 +1,11 @@
 """Guardrails around the model.
 
+check_scope   runs BEFORE the model: blocks evidence from another project (fails closed).
 check_prompt  runs BEFORE the model: blocks raw sensitive data (fails closed).
 check_answer  runs AFTER the model: withholds, fixes or flags unsafe output.
 """
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 
 from logsleuth.redactor import find_spans
@@ -25,6 +27,28 @@ def looks_like_injection(text: str) -> bool:
 
 class PromptBlocked(Exception):
     """Raised when a prompt would send sensitive data to the model."""
+
+
+class ScopeError(Exception):
+    """Evidence came from another project, or from an unknown one. This is a bug in LogSleuth."""
+
+    def __init__(self) -> None:
+        super().__init__("Stopped: some of the logs found don't belong to this project. "
+                         "Nothing was shown or sent to the AI. Please report this problem.")
+
+
+def check_scope(project: str, lines: Iterable[tuple] = (), issues: Iterable = ()) -> None:
+    """Raise ScopeError unless every line, and every line counted in an issue, is the project's.
+
+    The queries already filter by project. This doesn't trust them: it compares the project
+    stored with each row. A row that lost its project on the way is refused too.
+    """
+    if any(getattr(line, "project", None) != project for line in lines):
+        raise ScopeError
+    for issue in issues:
+        if issue.projects != {project}:
+            raise ScopeError
+        check_scope(project, issues=issue.also_seen_in)
 
 
 def _masked(text: str) -> str:

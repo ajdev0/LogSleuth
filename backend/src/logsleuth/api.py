@@ -5,27 +5,37 @@ which redacts before storing. Signing in is handled in auth.py.
 """
 
 import json
+import logging
 from collections.abc import Iterator
 from datetime import datetime
 from typing import Annotated
 
 import duckdb
 import httpx
-from fastapi import APIRouter, Depends, FastAPI, HTTPException, Path, Query
-from fastapi.responses import StreamingResponse
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Path, Query, Request
+from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
 from logsleuth import auth, store
 from logsleuth.access import Action
 from logsleuth.ask import answer, prepare, stream_answer
-from logsleuth.guard import PromptBlocked
+from logsleuth.guard import PromptBlocked, ScopeError
 from logsleuth.issues import current_issues
+
+logger = logging.getLogger("uvicorn.error")
 
 # Every endpoint needs a login, except those listed in auth.OPEN. The generated API docs
 # would be outside that rule, so they are switched off.
 app = FastAPI(title="LogSleuth", version="0.1.0", dependencies=[Depends(auth.require_login)],
               docs_url=None, redoc_url=None, openapi_url=None)
 app.include_router(auth.router)
+
+
+@app.exception_handler(ScopeError)
+def stop_on_scope_error(request: Request, error: ScopeError) -> JSONResponse:
+    """Logs of another project were about to be used. Refuse, and leave a trace for the operator."""
+    logger.error("Scope check stopped %s", request.url.path)
+    return JSONResponse(status_code=500, content={"detail": str(error)})
 
 
 def get_con() -> Iterator[duckdb.DuckDBPyConnection]:

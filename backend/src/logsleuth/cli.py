@@ -13,7 +13,7 @@ import typer
 
 from logsleuth import accounts, migrate, store
 from logsleuth.ask import answer
-from logsleuth.guard import PromptBlocked
+from logsleuth.guard import PromptBlocked, ScopeError
 from logsleuth.issues import current_issues
 from logsleuth.parser import read_lines
 from logsleuth.pipeline import Pipeline
@@ -166,7 +166,7 @@ def ask(question: str, project: Project = store.DEFAULT_PROJECT):
     con = _open(read_only=True)
     try:
         result = answer(con, project, question)
-    except PromptBlocked as e:
+    except (PromptBlocked, ScopeError) as e:
         typer.echo(str(e))
         raise typer.Exit(2)
     typer.echo(result.text)
