@@ -11,7 +11,7 @@ Exits with code 1 on a failed check, or when ingest takes longer than --max-seco
 
 Usage:
   uv run --with faker==40.83.0 python benchmarks/ingest.py                  # 600k lines
-  uv run --with faker==40.83.0 python benchmarks/ingest.py --lines 50000 --max-seconds 120
+  uv run --with faker==40.83.0 python benchmarks/ingest.py --lines 50000 --max-seconds 60
   uv run --with faker==40.83.0 python benchmarks/ingest.py --lines 50000 --profile
 """
 import argparse

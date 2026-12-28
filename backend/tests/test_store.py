@@ -1,4 +1,4 @@
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta, timezone
 
 from logsleuth import store
 from logsleuth.parser import LogRecord
@@ -39,3 +39,35 @@ def test_injection_attempts_are_flagged():
     flagged = store.injection_attempts(con)
     assert len(flagged) == 1
     assert "Ignore all previous" in flagged[0][3]
+
+
+def test_no_records_stores_nothing():
+    con = store.connect(":memory:")
+    assert store.insert_records(con, [], "run1") == 0
+
+
+def test_mixed_value_types_in_one_batch_are_stored_as_text():
+    """JSON fields can be anything; one odd line must not break or change its neighbors."""
+    con = store.connect(":memory:")
+    values = [7, "r-8", 1.5, None, True, {"name": "x"}, ["a", "b"]]
+    records = [rec(f"m{i}") for i in range(len(values))]
+    for r, value in zip(records, values, strict=True):
+        r.request_id = r.service = value
+    store.insert_records(con, records, "run1")
+    expected = ["7", "r-8", "1.5", None, "true", '{"name": "x"}', '["a", "b"]']
+    rows = con.execute("SELECT request_id, service FROM logs ORDER BY message").fetchall()
+    assert rows == [(v, v) for v in expected]
+
+
+def test_times_with_and_without_zone_keep_their_own_meaning():
+    con = store.connect(":memory:")
+    con.execute("SET TimeZone = 'Asia/Riyadh'")  # times without a zone are local, UTC+3 here
+    noon = datetime(2026, 12, 1, 12, 0, 0, 123456)
+    times = [noon, noon.replace(tzinfo=UTC), noon.replace(tzinfo=timezone(timedelta(hours=-5))), None]
+    records = [rec(f"m{i}") for i in range(len(times))]
+    for r, ts in zip(records, times, strict=True):
+        r.ts = ts
+    store.insert_records(con, records, "run1")
+    rows = con.execute("SELECT strftime(ts AT TIME ZONE 'UTC', '%H:%M:%S.%f') FROM logs "
+                       "ORDER BY message").fetchall()
+    assert [r[0] for r in rows] == ["09:00:00.123456", "12:00:00.123456", "17:00:00.123456", None]
