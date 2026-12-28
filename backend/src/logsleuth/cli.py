@@ -5,12 +5,13 @@ uses too, so behavior is identical in the CLI and the web UI.
 """
 import hashlib
 import uuid
+from contextlib import closing
 from pathlib import Path
 from typing import Annotated
 
 import typer
 
-from logsleuth import store
+from logsleuth import accounts, store
 from logsleuth.ask import answer
 from logsleuth.guard import PromptBlocked
 from logsleuth.issues import current_issues
@@ -146,3 +147,23 @@ def ask(question: str):
     typer.echo("\nEvidence lines:")
     for n, row in enumerate(result.lines, 1):
         typer.echo(f"[{n}] {format_line(row)}")
+
+
+@app.command()
+def create_owner():
+    """Create the owner account, once. Asks for an email and a password."""
+    # The password is only ever typed at the prompt: as an option it would end up in the
+    # shell history and be visible to other users in the list of running programs.
+    try:
+        with closing(accounts.connect()) as con:
+            if accounts.has_owner(con):
+                raise accounts.AccountError("There is already an owner account.")
+            email = accounts.normalize_email(typer.prompt("Email"))
+            password = typer.prompt(
+                f"Password (at least {accounts.MIN_PASSWORD} characters)",
+                hide_input=True, confirmation_prompt="Same password again")
+            accounts.create_owner(con, email, password)
+    except accounts.AccountError as e:
+        typer.echo(str(e), err=True)
+        raise typer.Exit(1) from e
+    typer.echo(f"Owner account created for {email}.")

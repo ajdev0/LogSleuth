@@ -1,0 +1,2 @@
+# Accounts and password hashes, with the temporary files SQLite writes next to them.
+accounts.db*

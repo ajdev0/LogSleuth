@@ -41,6 +41,8 @@ Log files ──► [ingest: parse + redact] ──► DuckDB ──► [retriev
 | One malformed line stops an ingest (broken Unicode, impossible time) | Such lines are cleaned up and kept; the ingest continues | `parser.py`, `tests/test_parser.py` |
 | A speed-up of the detectors quietly misses values | A test compares the fast patterns with plain versions on 20,000 random strings | `tests/test_redactor.py` |
 | `--replace` deletes the wrong lines | Deletes only if the number of lines matches the file's record exactly; otherwise it refuses. Each file is replaced completely or not at all | `store.delete_file`, `tests/test_duplicate_files.py` |
+| Stolen `accounts.db` reveals passwords | Only Argon2id hashes with their own salts are stored, above the OWASP minimum; only the system user running LogSleuth can read the file | `accounts.py`, `tests/test_accounts.py` |
+| Password leaks through shell history or the list of running programs | `create-owner` accepts it only at a hidden prompt; there is no default password | `cli.py` |
 | Redaction misses values | Benchmark with an answer key; CI fails below 99% recall | `benchmarks/pii.py` |
 | Missing HMAC key leads to weak tokens | Ingest refuses to run without a key (fails closed); compose refuses to start | `Redactor.from_env()`, `compose.yaml` |
 | Tokens reversed by guessing | Keyed HMAC-SHA256, so guesses can't be checked without the key | `redactor.py` |
@@ -58,7 +60,7 @@ Log files ──► [ingest: parse + redact] ──► DuckDB ──► [retriev
 
 ## Out of scope (v1)
 
-- **Authentication and multi-user access control.** Anyone who can reach the UI can use it. Run it on a trusted machine or network.
+- **Authentication and multi-user access control.** Anyone who can reach the UI can use it. Accounts can be created since Phase 2 started, but nothing asks for a login yet. Run it on a trusted machine or network.
 - **Encryption at rest.** The database file is not encrypted; rely on disk encryption.
 - **Un-masking.** Original values are never stored, so they can't be recovered — by design.
 - **Personal data the detectors don't recognize** (names in free text, unusual ID formats, non-English formats).

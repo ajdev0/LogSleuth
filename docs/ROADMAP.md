@@ -49,9 +49,22 @@ Bugs found along the way:
 
 **Goal:** a new user goes from a log file to issues without the terminal, and everyone (including the AI) sees only what they are allowed to.
 
+Decided on 2026-12-28:
+
+1. Accounts live in their own SQLite file, `accounts.db`. While DuckDB is being written, no other program can open it, so a long ingest would block logins.
+2. Projects are separated by a `project_id` on every row.
+3. Existing logs move to a project named Default, only when `logsleuth migrate` is run.
+4. Only the owner creates accounts, with one-time invite links.
+5. The owner can't read every project automatically; adding themselves is recorded.
+6. Questions cover one project at a time.
+
 Access control (before the upload UI):
 
 - [ ] Users and sessions: Argon2 password hashes, HTTP-only cookies, CSRF protection
+  - [x] Accounts file, password hashing and `logsleuth create-owner` (#17). Nothing asks for a login yet
+  - [ ] Sign-in endpoints
+  - [ ] Login page; every page and endpoint needs a login
+  - [ ] Invite links and managing members (last, once the limits below are in place)
 - [ ] Projects and roles: Admin, Member, Ingest token
 - [ ] One authorization function: `can(user, action, project)`
 - [ ] Project scope in every storage query
@@ -169,3 +182,4 @@ Insert speed didn't change as the table grew from 0 to 200k rows.
 | 2026-12-28 | #14 | Phase 1 wrap-up: README, threat model, summary | 600k lines with 1 worker, plugged in: 49.2 s |
 | 2026-12-28 | #15 | Real 589,230-line file measured | 8 min 33 s → 2 min 7 s with 1 worker, 44 s with 4 |
 | 2026-12-28 | #16 | Quoted coordinates are masked; the PII benchmark now includes locations | locations leaked in the new benchmark: 488 of 1,000 → 0 |
+| 2026-12-28 | #17 | Accounts file, password hashing and `create-owner` | one password check: 28 ms, 64 MiB |
