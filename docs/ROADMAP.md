@@ -26,7 +26,7 @@ Bugs found along the way:
 - [x] One bad line (broken Unicode, impossible time, huge number, extreme nesting) stopped the whole ingest (#7)
 - [ ] The Privacy Report counts only values found in `message`, not those only in `raw`
 - [ ] The `time` field in raw Pino lines is masked as a phone number
-- [ ] Cut-off JSON lines are kept as plain text, so their secret fields are not dropped
+- [x] Cut-off JSON lines were kept as plain text, so their secret fields were not dropped (#8). Still open: the middle piece of a secret split into three or more pieces
 
 **Done when:** the 600k-line benchmark ingests in under 60 seconds with 1 worker, the PII benchmark is unchanged, all evals still pass, and the perf benchmark runs in CI.
 
@@ -117,3 +117,5 @@ Insert speed didn't change as the table grew from 0 to 200k rows.
 | 2026-12-28 | #4 | Profiled ingest; `--profile` option for the benchmark | insert is 60% of the time; a bulk insert prototype is about 28× faster |
 | 2026-12-28 | #5 | Bulk insert: whole columns per batch | ingest 186.9 s → 79.2 s |
 | 2026-12-28 | #6 | Faster detectors with identical matches | ingest 79.2 s → 52.2 s (goal: under 60 s) |
+| 2026-12-28 | #7 | One bad line no longer stops the ingest | four kinds of crash fixed |
+| 2026-12-28 | #8 | Secret fields are dropped from cut-off JSON lines | 0 leaks in 238,379 random two-way splits |
