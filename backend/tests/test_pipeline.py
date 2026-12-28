@@ -44,8 +44,8 @@ def test_an_error_in_a_worker_stops_the_ingest():
 
 
 def test_workers_option(tmp_path, monkeypatch):
-    for name in ("a.log", "b.log"):
-        (tmp_path / name).write_text("".join(line(i) for i in range(1500)))
+    for name, start in (("a.log", 0), ("b.log", 1500)):  # different content: not duplicates
+        (tmp_path / name).write_text("".join(line(start + i) for i in range(1500)))
     monkeypatch.setenv("LOGSLEUTH_DB", str(tmp_path / "t.duckdb"))
     monkeypatch.setenv("LOGSLEUTH_HMAC_KEY", KEY.decode())
     result = CliRunner().invoke(app, ["ingest", str(tmp_path), "--workers", "2"])
