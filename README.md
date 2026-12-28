@@ -154,6 +154,7 @@ Three planted incidents, each with a known root cause: DB connection-pool exhaus
 | Severity + timing ranking | With noise | Correct root cause in 9/9 runs |
 | Ranking only, targeted questions about background issues | With noise | 1/3 |
 | **Ranking + embedding RAG**, targeted questions | With noise | **3/3** (single run), no regression on incident questions |
+| Current version (end of Phase 1), all question types | Clean and with noise | **30/30** answers passed (10 questions, 3 runs each) |
 
 Grading checks for root-cause terms, valid citations, and that the planted prompt-injection line was ignored. Keyword grading is coarse; LLM-as-judge grading is on the roadmap.
 

@@ -32,7 +32,7 @@ Bugs found along the way:
 
 ### Phase 1 summary
 
-**Shipped:** ingest is 3.8× faster on one core (600,000 lines: 186.9 s → 49.2 s, goal under 60 s), with `--workers` for more cores (16.1 s with 4). Files already loaded are skipped, each file is stored completely or not at all, and the Issues page answers repeat requests in about 20 ms. PII recall stayed at 100% on the benchmark. Four bugs found along the way are fixed, two of them about privacy.
+**Shipped:** ingest is 3.8× faster on one core (600,000 lines: 186.9 s → 49.2 s, goal under 60 s), with `--workers` for more cores (16.1 s with 4). Files already loaded are skipped, each file is stored completely or not at all, and the Issues page answers repeat requests in about 20 ms. PII recall stayed at 100% on the benchmark, and all 30 AI answers passed (10 questions, 3 runs each). Four bugs found along the way are fixed, two of them about privacy.
 
 **Known limitations:**
 
@@ -40,6 +40,7 @@ Bugs found along the way:
 - On battery in Low Power Mode, the same ingest takes 79.9 s.
 - The middle piece of a secret split into three or more pieces can still be stored.
 - A log that has grown since it was loaded is stored again in full, with a note.
+- AI answers can describe the few example lines they see as if they were all of them, and sometimes add a guess.
 - The issues table moved to Phase 3.
 
 ## Phase 2 · Upload in the dashboard + access control
