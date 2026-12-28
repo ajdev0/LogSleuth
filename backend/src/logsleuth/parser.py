@@ -48,14 +48,66 @@ SECRET_KEY_PARTS = ("authorization", "cookie", "password", "passwd", "secret",
                     "token", "api_key", "apikey", "x-api-key")
 
 
+def _is_secret(key: str) -> bool:
+    return any(p in key.lower() for p in SECRET_KEY_PARTS)
+
+
 def _drop_secrets(value):
     """Replace values under secret-looking keys with "[dropped]", at any depth."""
     if isinstance(value, dict):
-        return {k: "[dropped]" if any(p in k.lower() for p in SECRET_KEY_PARTS)
+        return {k: "[dropped]" if _is_secret(k)
                 else _drop_secrets(v) for k, v in value.items()}
     if isinstance(value, list):
         return [_drop_secrets(v) for v in value]
     return value
+
+
+# Log shippers split long lines, so JSON can arrive in pieces that don't parse.
+# A key and its colon; the quotes may be escaped (JSON inside a string).
+KEY = re.compile(r'"([^"\\]*)\\*"\s*:\s*')
+# How a later piece can start: inside a key or just after it (its value follows)...
+KEY_TAIL = re.compile(r'(?:[^"\\]*")?\s*:\s*(?=\S)')
+# ...or inside a string value (perhaps right after a backslash), or right before one.
+VALUE_TAIL = re.compile(r'\s*\\|(?:[^"\\]|\\.)*"\s*[,}\]]|\s*"(?:[^"\\]|\\.)*"\s*[,}\]]')
+# The next field, where it's clear again which key a value belongs to.
+NEXT_FIELD = re.compile(r',\s*"[^"\\]*"\s*:')
+DECODER = json.JSONDecoder()
+
+
+def _skip_value(text: str, start: int) -> int:
+    """Where the JSON value at start ends. If it can't be read, the rest of the text."""
+    try:
+        return DECODER.raw_decode(text, start)[1]
+    except (ValueError, RecursionError):
+        return len(text)
+
+
+def _drop_secrets_in_text(text: str) -> str:
+    """Like _drop_secrets, for text that isn't valid JSON but may contain pieces of it.
+
+    When unsure, it drops: a piece that starts mid-value doesn't say whether that
+    value was a secret.
+    """
+    if '"' not in text:
+        return text
+    out, pos = [], 0
+    if '":' in text or text.rstrip().endswith("}"):
+        key_tail = KEY_TAIL.match(text)
+        if key_tail or VALUE_TAIL.match(text):
+            # The value may contain quotes and commas itself, so don't guess where it
+            # ends: drop everything up to the next field.
+            if key_tail and text[key_tail.end()] in "{[":
+                pos = _skip_value(text, key_tail.end())
+            m = NEXT_FIELD.search(text, pos)
+            pos = m.start() if m else len(text)
+            out.append("[dropped]")
+    while m := KEY.search(text, pos):
+        out.append(text[pos:m.end()])
+        pos = m.end()
+        if _is_secret(m[1]):
+            pos = _skip_value(text, pos)
+            out.append('"[dropped]"')
+    return "".join(out) + text[pos:]
 
 
 def _ts(value) -> datetime | None:
@@ -152,6 +204,11 @@ def parse_line(line: str, source: str) -> LogRecord:
         if rec:
             rec.ts = rec.ts or outer_ts
             return rec
+
+    # Not JSON, or only a piece of it: secret fields must go here too.
+    prefix = line[:len(line) - len(body)]
+    body = _drop_secrets_in_text(body)
+    line = prefix + body
 
     m = PLAIN.match(body)
     if m:
