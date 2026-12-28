@@ -24,7 +24,7 @@ LogSleuth v2: from a working demo to a lightweight, self-hosted product. One pul
 Bugs found along the way:
 
 - [x] One bad line (broken Unicode, impossible time, huge number, extreme nesting) stopped the whole ingest (#7)
-- [ ] The Privacy Report counts only values found in `message`, not those only in `raw`
+- [x] The Privacy Report counted only values found in `message`, not those only in `raw` (#10)
 - [x] The `time` field in raw Pino lines was masked as a phone number (#9)
 - [x] Cut-off JSON lines were kept as plain text, so their secret fields were not dropped (#8). Still open: the middle piece of a secret split into three or more pieces
 
@@ -120,3 +120,4 @@ Insert speed didn't change as the table grew from 0 to 200k rows.
 | 2026-12-28 | #7 | One bad line no longer stops the ingest | four kinds of crash fixed |
 | 2026-12-28 | #8 | Secret fields are dropped from cut-off JSON lines | 0 leaks in 238,379 random two-way splits |
 | 2026-12-28 | #9 | Pino log times are no longer masked as phone numbers | 49,727 false phone matches gone in 50k lines, nothing else changed |
+| 2026-12-28 | #10 | The Privacy Report counts values found only in the raw line | IP addresses counted in the 50k-line file: 0 → 55,084 |
