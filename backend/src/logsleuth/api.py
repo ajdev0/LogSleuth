@@ -15,12 +15,13 @@ from fastapi import Depends, FastAPI, HTTPException, Path, Query
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
-from logsleuth import store
+from logsleuth import auth, store
 from logsleuth.ask import answer, prepare, stream_answer
 from logsleuth.guard import PromptBlocked
 from logsleuth.issues import current_issues
 
 app = FastAPI(title="LogSleuth", version="0.1.0")
+app.include_router(auth.router)
 
 
 def get_con() -> Iterator[duckdb.DuckDBPyConnection]:

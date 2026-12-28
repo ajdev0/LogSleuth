@@ -43,6 +43,10 @@ Log files ──► [ingest: parse + redact] ──► DuckDB ──► [retriev
 | `--replace` deletes the wrong lines | Deletes only if the number of lines matches the file's record exactly; otherwise it refuses. Each file is replaced completely or not at all | `store.delete_file`, `tests/test_duplicate_files.py` |
 | Stolen `accounts.db` reveals passwords | Only Argon2id hashes with their own salts are stored, above the OWASP minimum; only the system user running LogSleuth can read the file | `accounts.py`, `tests/test_accounts.py` |
 | Password leaks through shell history or the list of running programs | `create-owner` accepts it only at a hidden prompt; there is no default password | `cli.py` |
+| Stolen login cookie or `accounts.db` | Scripts can't read the cookie, and it needs HTTPS except on localhost. The file holds only hashes of session tokens. Sessions end after 12 hours unused, after 7 days, or at logout | `auth.py`, `accounts.py`, `tests/test_auth.py` |
+| Another website acts in the user's name (CSRF) | The cookie is `SameSite=Strict`, and changes need a header tied to the session. Login accepts only JSON, which other sites can't send | `auth.py` |
+| Password guessing | After 5 wrong tries for an account from one address, waits grow from 30 seconds to 15 minutes; 20 tries per address across accounts | `auth.Throttle` |
+| Finding out who has an account | Unknown emails and wrong passwords get the same answer after the same slow check | `accounts.check_login` |
 | Redaction misses values | Benchmark with an answer key; CI fails below 99% recall | `benchmarks/pii.py` |
 | Missing HMAC key leads to weak tokens | Ingest refuses to run without a key (fails closed); compose refuses to start | `Redactor.from_env()`, `compose.yaml` |
 | Tokens reversed by guessing | Keyed HMAC-SHA256, so guesses can't be checked without the key | `redactor.py` |
@@ -70,6 +74,7 @@ Log files ──► [ingest: parse + redact] ──► DuckDB ──► [retriev
 
 ## Residual risks
 
+- **Guessing from many addresses at once is not limited.** A limit per account alone would let anyone lock the owner out. The 15-character minimum makes such guessing impractical. Counts are kept in memory, so a restart clears them.
 - **Prompt-injection defenses are not complete.** Tagging and system rules reduce risk but no prompt technique is fully reliable. The impact is limited because the model has no tools and can only write text, and its output is checked.
 - **Streaming can briefly show text before a check catches it.** The guard runs after every piece and stops early, and the final checked answer replaces what was streamed. Because the model never receives raw data, the realistic exposure is limited to redacted tokens.
 - **Pattern-based detection will miss new formats.** The benchmark measures known formats only.

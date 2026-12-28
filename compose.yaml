@@ -6,6 +6,8 @@ services:
       LOGSLEUTH_HMAC_KEY: ${LOGSLEUTH_HMAC_KEY:?Set LOGSLEUTH_HMAC_KEY in .env (openssl rand -hex 32)}
       # Ollama runs on the host by default (fast on Macs, which Docker can't give GPU access).
       LOGSLEUTH_OLLAMA_URL: ${LOGSLEUTH_OLLAMA_URL:-http://host.docker.internal:11434}
+      # Requests arrive only through nginx, so its X-Real-IP header can be trusted.
+      LOGSLEUTH_BEHIND_PROXY: "1"
       LOGSLEUTH_CHAT_MODEL: ${LOGSLEUTH_CHAT_MODEL:-qwen3.5:4b}
     volumes:
       - data:/data              # the database survives restarts
