@@ -223,10 +223,16 @@ def parse_line(line: str, source: str) -> LogRecord:
     return LogRecord(outer_ts, service, None, _rid(body), body, line, source)
 
 
-def parse_file(path: Path) -> Iterator[LogRecord]:
-    """Yield records one at a time, so memory stays flat on huge files."""
+def read_lines(path: Path) -> Iterator[str]:
+    """Yield non-empty lines one at a time, so memory stays flat on huge files."""
     # errors="replace": a broken byte shouldn't crash a 5 GB ingest.
     with path.open(encoding="utf-8", errors="replace") as f:
         for line in f:
             if line.strip():
-                yield parse_line(line, path.name)
+                yield line
+
+
+def parse_file(path: Path) -> Iterator[LogRecord]:
+    """Yield records one at a time."""
+    for line in read_lines(path):
+        yield parse_line(line, path.name)

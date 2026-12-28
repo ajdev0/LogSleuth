@@ -1,7 +1,7 @@
 """Ingest speed benchmark.
 
 Generates a fixed synthetic Docker + Pino file (demo/generate_logs.py --format pino),
-runs the real `logsleuth ingest` command on it with 1 worker and a fresh database,
+runs the real `logsleuth ingest` command on it with a fresh database,
 and reports lines per second.
 
 Fast but wrong doesn't count, so it also fails if lines are missing or if planted
@@ -58,6 +58,7 @@ def main() -> int:
     p.add_argument("--max-seconds", type=float, help="time budget: exit 1 if ingest is slower")
     p.add_argument("--profile", action="store_true",
                    help="also list the 10 slowest functions (the profiler slows ingest down)")
+    p.add_argument("--workers", type=int, default=1)
     args = p.parse_args()
 
     with tempfile.TemporaryDirectory(prefix="logsleuth-bench-") as tmp:
@@ -75,9 +76,9 @@ def main() -> int:
         wall, cpu = time.perf_counter(), time.process_time()
         if args.profile:
             profiler = cProfile.Profile()
-            profiler.runcall(cli.ingest, [log])
+            profiler.runcall(cli.ingest, [log], args.workers)
         else:
-            cli.ingest([log])
+            cli.ingest([log], args.workers)
         wall, cpu = time.perf_counter() - wall, time.process_time() - cpu
 
         con = store.connect()
@@ -88,7 +89,8 @@ def main() -> int:
         print(f"\nInput     {args.lines:,} lines, {log.stat().st_size / 1e6:.0f} MB, sha256 {digest}")
         print(f"Machine   {platform.system()} {platform.machine()}, {os.cpu_count()} cores, "
               f"Python {platform.python_version()}")
-        print(f"Ingest    {wall:.1f} s wall, {cpu:.1f} s CPU, 1 worker")
+        print(f"Ingest    {wall:.1f} s wall, {cpu:.1f} s CPU in the main process, "
+              f"{args.workers} worker(s)")
         print(f"Speed     {args.lines / wall:,.0f} lines/s")
         print(f"Checks    {stored:,} lines stored, {checked:,} planted values checked, "
               f"leaked types: {', '.join(leaks) or 'none'}")
