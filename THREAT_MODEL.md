@@ -35,6 +35,12 @@ Log files ──► [ingest: parse + redact] ──► DuckDB ──► [retriev
 | Threat | Mitigation | Where |
 |---|---|---|
 | Raw PII stored in the database | Redaction runs before storage; a test checks every column of every row for raw values | `cli.py` ingest, `redactor.py`, `tests/test_cli.py` |
+| Passwords, tokens and cookies in JSON logs, which no pattern can recognize | Values under secret-looking keys are dropped while parsing, before anything is stored | `parser.py` |
+| A cut-off JSON line hides which field a secret belongs to | Secret fields are dropped from the pieces too; a piece that starts mid-value is dropped up to the next clear field. Tested by cutting a line at every position | `parser.py`, `tests/test_parser.py` |
+| JSON too deep or too large to read, so its secrets can't be found | Fails closed: a placeholder is stored instead of the line | `parser.py` |
+| One malformed line stops an ingest (broken Unicode, impossible time) | Such lines are cleaned up and kept; the ingest continues | `parser.py`, `tests/test_parser.py` |
+| A speed-up of the detectors quietly misses values | A test compares the fast patterns with plain versions on 20,000 random strings | `tests/test_redactor.py` |
+| `--replace` deletes the wrong lines | Deletes only if the number of lines matches the file's record exactly; otherwise it refuses. Each file is replaced completely or not at all | `store.delete_file`, `tests/test_duplicate_files.py` |
 | Redaction misses values | Benchmark with an answer key; CI fails below 99% recall | `benchmarks/pii.py` |
 | Missing HMAC key leads to weak tokens | Ingest refuses to run without a key (fails closed); compose refuses to start | `Redactor.from_env()`, `compose.yaml` |
 | Tokens reversed by guessing | Keyed HMAC-SHA256, so guesses can't be checked without the key | `redactor.py` |
@@ -65,6 +71,11 @@ Log files ──► [ingest: parse + redact] ──► DuckDB ──► [retriev
 - **Prompt-injection defenses are not complete.** Tagging and system rules reduce risk but no prompt technique is fully reliable. The impact is limited because the model has no tools and can only write text, and its output is checked.
 - **Streaming can briefly show text before a check catches it.** The guard runs after every piece and stops early, and the final checked answer replaces what was streamed. Because the model never receives raw data, the realistic exposure is limited to redacted tokens.
 - **Pattern-based detection will miss new formats.** The benchmark measures known formats only.
+- **Some pieces of split lines can't be recognized.** If one secret is split into three or more pieces, a middle piece has no key or quotes and is stored unless a detector matches it. The same goes for a secret that is a JSON object cut between its own fields.
+- **Log times are not masked.** A 10- or 13-digit number starting with 1, right after a `time`, `ts` or `timestamp` key, is left as it is. A national ID logged under such a key would be too.
+- **Raw lines pass between processes with `--workers`.** They and the HMAC key travel through local pipes, never to disk or a command line.
+- **File fingerprints are plain SHA-256.** Someone with the database could confirm a guess of a file's entire content, which is realistic only for tiny files.
+- **Fixes don't reach data already stored.** After a redaction fix, load the files again: `--replace` for files LogSleuth recognizes, a new database for ones loaded before it kept fingerprints.
 
 ## Reporting a vulnerability
 

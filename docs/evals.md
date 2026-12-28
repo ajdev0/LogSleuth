@@ -25,6 +25,9 @@ Run: `cd backend && uv run --env-file .env python evals/answers.py` (needs Ollam
 | 2026-12-21 | qwen3.5:4b + nomic-embed-text | same code, incident questions, clean | 3/3 runs | 3/3 runs | 3/3 runs | No regression |
 | 2026-12-21 and 12-28 | qwen3.5:4b + nomic-embed-text | same code, incident questions, noise 0.3 | 4/4 runs | 3/3 runs | 3/3 runs | No background noise in the chain of events; 22–28 s on 12-28 |
 | 2026-12-28 | qwen3.5:4b + nomic-embed-text | same code, overview question, noise 0.1 | **3/3 runs** | | | No regression; 17–26 s. M1 8 GB, 36% memory free at start, 16% at end |
+| 2026-12-28 | qwen3.5:4b + nomic-embed-text | **end of Phase 1**, incident questions, clean / noise 0.3 | 3/3, 3/3 | 3/3, 3/3 | 3/3, 3/3 | No regression; 20–48 s. One noisy db_timeout answer guesses at "a sudden spike in load", which the logs don't show |
+| 2026-12-28 | qwen3.5:4b + nomic-embed-text | end of Phase 1, targeted questions, noise 0.3 | email 3/3 runs | TLS 3/3 runs | cleanup 3/3 runs | 8–11 s. Known slip: answers describe the few example lines as if they were all, e.g. cleanup job "between 52 and 60 seconds" when the generator uses 40–90 s |
+| 2026-12-28 | qwen3.5:4b + nomic-embed-text | end of Phase 1, overview, noise 0.1 | 3/3 runs | | | 26–31 s. M1 8 GB, plugged in, 69% memory free at start, 9% at end |
 
 ## Retrieval evals (`evals/retrieval.py`, bad_config + noise 0.3 + confusers, 22 issues)
 
@@ -32,3 +35,4 @@ Run: `cd backend && uv run --env-file .env python evals/answers.py` (needs Ollam
 |---|---|---|---|---|
 | 2026-12-20 | vector only | 5/5 at rank 1, ~0.11 cosine margin over confusers | rank 3, margin 0.03 | Top hit was the planted injection line ("email") |
 | 2026-12-20 | vector + injection filter | 5/5 at rank 1 | rank 2 | Attacker text no longer wins related slots; BM25 not yet justified at this scale |
+| 2026-12-28 | vector + injection filter, end of Phase 1 | 6/6 questions have the right issue in the top 3 | included in the 6 | No regression |

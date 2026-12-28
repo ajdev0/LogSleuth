@@ -22,8 +22,8 @@ LogSleuth is built for that constraint:
 
 | | |
 |---|---|
-| **Ingest** | Plain-text and JSON logs, files or folders; unknown formats are kept, not dropped |
-| **PII redaction** | Keyed HMAC-SHA256 tokens: irreversible, but the same value always maps to the same token, so you can still trace one user across services |
+| **Ingest** | Plain-text and JSON logs, files or folders; unknown formats are kept, not dropped. Files already loaded are skipped, and each file is stored completely or not at all |
+| **PII redaction** | Keyed HMAC-SHA256 tokens: irreversible, but the same value always maps to the same token, so you can still trace one user across services. Passwords, tokens and cookies in JSON fields are dropped entirely, also when a line was cut off |
 | **Issues** | Drain3 template mining turns thousands of lines into a few distinct problems with counts and first/last seen |
 | **Request tracing** | Follow one request ID across every service, with timing |
 | **Ask AI** | Picks the answer shape from the question (see below), with clickable citations |
@@ -129,6 +129,20 @@ All numbers come from scripts in this repo, run on demo data with planted incide
 
 4 phone numbers were masked but labeled as national IDs (both pass the same checksum), and 1 value was masked that wasn't planted. Demo data is cleaner than real logs, so treat these as an upper bound.
 
+### Ingest speed — `backend/benchmarks/ingest.py` (a 50,000-line run in CI, with a time budget)
+
+600,000 synthetic Docker + Pino lines (285 MB), M1 with 8 GB:
+
+| Workers | Time | Lines per second |
+|---|---|---|
+| 1 (default) | 49.2 s | 12,195 |
+| 2 (`--workers 2`) | 24.4 s | 24,600 |
+| 4 (`--workers 4`) | 16.1 s | 37,300 |
+
+One run each, plugged in; laptops on battery can be much slower. The same file took 186.9 s before Phase 1.
+
+Synthetic lines are simpler than some real logs, so real files can take longer. The full history is in [docs/ROADMAP.md](docs/ROADMAP.md#ingest-speed).
+
 ### Answer quality — `backend/evals/answers.py` (needs Ollama; `qwen3.5:4b`, thinking off)
 
 Three planted incidents, each with a known root cause: DB connection-pool exhaustion, a payment-provider timeout, and a deploy that lost an API key (logged **once**, among hundreds of symptoms).
@@ -140,6 +154,7 @@ Three planted incidents, each with a known root cause: DB connection-pool exhaus
 | Severity + timing ranking | With noise | Correct root cause in 9/9 runs |
 | Ranking only, targeted questions about background issues | With noise | 1/3 |
 | **Ranking + embedding RAG**, targeted questions | With noise | **3/3** (single run), no regression on incident questions |
+| Current version (end of Phase 1), all question types | Clean and with noise | **30/30** answers passed (10 questions, 3 runs each) |
 
 Grading checks for root-cause terms, valid citations, and that the planted prompt-injection line was ignored. Keyword grading is coarse; LLM-as-judge grading is on the roadmap.
 

@@ -30,6 +30,19 @@ Bugs found along the way:
 
 **Done when:** the 600k-line benchmark ingests in under 60 seconds with 1 worker, the PII benchmark is unchanged, all evals still pass, and the perf benchmark runs in CI.
 
+### Phase 1 summary
+
+**Shipped:** ingest is 3.8× faster on one core (600,000 lines: 186.9 s → 49.2 s, goal under 60 s), with `--workers` for more cores (16.1 s with 4). Files already loaded are skipped, each file is stored completely or not at all, and the Issues page answers repeat requests in about 20 ms. PII recall stayed at 100% on the benchmark, and all 30 AI answers passed (10 questions, 3 runs each). Four bugs found along the way are fixed, two of them about privacy.
+
+**Known limitations:**
+
+- Speed was measured on synthetic lines. The real 589,230-line file that took 8 min 33 s has not been rerun.
+- On battery in Low Power Mode, the same ingest takes 79.9 s.
+- The middle piece of a secret split into three or more pieces can still be stored.
+- A log that has grown since it was loaded is stored again in full, with a note.
+- AI answers can describe the few example lines they see as if they were all of them, and sometimes add a guess.
+- The issues table moved to Phase 3.
+
 ## Phase 2 · Upload in the dashboard + access control
 
 **Goal:** a new user goes from a log file to issues without the terminal, and everyone (including the AI) sees only what they are allowed to.
@@ -90,18 +103,20 @@ Upload:
 | 2026-12-28 | Baseline, rerun plugged in | 186.9 s | 3,210 | M1, 8 GB, 61% memory free |
 | 2026-12-28 | Bulk insert (#5) | 79.2 s | 7,580 | M1, 8 GB, 58% memory free |
 | 2026-12-28 | Cheaper detector prechecks (#6) | 52.2 s | 11,493 | M1, 8 GB, 48% memory free |
+| 2026-12-28 | End of Phase 1 (#14) | **49.2 s** | 12,195 | M1, 8 GB, 71% memory free |
+| 2026-12-28 | End of Phase 1, on battery in Low Power Mode | 79.9 s | 7,514 | M1, 8 GB, 36% memory free |
 
 ### More workers
 
-Same 600,000-line file, M1 (4 fast and 4 slow cores), 8 GB, **on battery**, so compare these rows only with each other. All runs stored identical data.
+Same 600,000-line file, M1 (4 fast and 4 slow cores), 8 GB, one run each. All runs stored identical data.
 
-| Workers | Time | Speedup |
-|---|---|---|
-| 1 (default) | 85.8 s | |
-| 2 | 41.8 s | 2.1× |
-| 4 | 33.1 s | 2.6× |
+| Workers | Plugged in | Speedup | On battery (#11) | Speedup |
+|---|---|---|---|---|
+| 1 (default) | 49.2 s | | 85.8 s | |
+| 2 | 24.4 s | 2.0× | 41.8 s | 2.1× |
+| 4 | 16.1 s | 3.1× | 33.1 s | 2.6× |
 
-Each worker adds about 30 MB of memory. Beyond 2, reading and writing in the main process and the slower cores limit the gain.
+Each worker adds about 30 MB of memory.
 
 ### Where the time goes
 
@@ -137,3 +152,4 @@ Insert speed didn't change as the table grew from 0 to 200k rows.
 | 2026-12-28 | #11 | `--workers N` for ingest | 600k lines on battery: 85.8 s with 1 worker, 41.8 s with 2, 33.1 s with 4 |
 | 2026-12-28 | #12 | Issues are grouped once and reused until the logs change; the issues table moves to Phase 3 | Issues page on 600k lines, repeat loads: 570 ms → 20 ms |
 | 2026-12-28 | #13 | Files already ingested are skipped; `--replace` loads them again; each file is stored completely or not at all | skipping a 285 MB file: 0.7 s |
+| 2026-12-28 | #14 | Phase 1 wrap-up: README, threat model, summary | 600k lines with 1 worker, plugged in: 49.2 s |
