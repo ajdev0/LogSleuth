@@ -118,6 +118,17 @@ def require_session(request: Request,
     return session
 
 
+# The only endpoints that work without a login. Everything else is closed by default.
+OPEN = {"/health", "/auth/login", "/auth/session"}
+
+
+def require_login(request: Request,
+                  session: Annotated[Session | None, Depends(optional_session)]) -> None:
+    """Runs before every endpoint of the app, so a new one can't be left open by mistake."""
+    if request.scope["route"].path not in OPEN:
+        require_session(request, session)
+
+
 class LoginIn(BaseModel):
     email: str
     password: str

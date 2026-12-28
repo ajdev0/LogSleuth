@@ -1,7 +1,7 @@
 """HTTP API used by the web UI.
 
 The API is read-only for now: data enters only through `logsleuth ingest`,
-which redacts before storing. An upload endpoint will come with authentication.
+which redacts before storing. Signing in is handled in auth.py.
 """
 
 import json
@@ -20,7 +20,10 @@ from logsleuth.ask import answer, prepare, stream_answer
 from logsleuth.guard import PromptBlocked
 from logsleuth.issues import current_issues
 
-app = FastAPI(title="LogSleuth", version="0.1.0")
+# Every endpoint needs a login, except those listed in auth.OPEN. The generated API docs
+# would be outside that rule, so they are switched off.
+app = FastAPI(title="LogSleuth", version="0.1.0", dependencies=[Depends(auth.require_login)],
+              docs_url=None, redoc_url=None, openapi_url=None)
 app.include_router(auth.router)
 
 
