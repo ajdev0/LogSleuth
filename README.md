@@ -141,7 +141,7 @@ All numbers come from scripts in this repo, run on demo data with planted incide
 
 One run each, plugged in; laptops on battery can be much slower. The same file took 186.9 s before Phase 1.
 
-Synthetic lines are simpler than some real logs, so real files can take longer. The full history is in [docs/ROADMAP.md](docs/ROADMAP.md#ingest-speed).
+Real logs often have longer lines: a real 589,230-line file (1.1 GB) went from 8 min 33 s to 2 min 7 s with one worker, and to 44 s with four. The full history is in [docs/ROADMAP.md](docs/ROADMAP.md#ingest-speed).
 
 ### Answer quality — `backend/evals/answers.py` (needs Ollama; `qwen3.5:4b`, thinking off)
 

@@ -36,7 +36,7 @@ Bugs found along the way:
 
 **Known limitations:**
 
-- Speed was measured on synthetic lines. The real 589,230-line file that took 8 min 33 s has not been rerun.
+- Real logs take longer than the synthetic benchmark, because their lines are longer: a real 589,230-line file (1.1 GB) takes 2 min 7 s with one worker, so the under-60-seconds goal is met on the benchmark, not on that file.
 - On battery in Low Power Mode, the same ingest takes 79.9 s.
 - The middle piece of a secret split into three or more pieces can still be stored.
 - A log that has grown since it was loaded is stored again in full, with a note.
@@ -118,6 +118,18 @@ Same 600,000-line file, M1 (4 fast and 4 slow cores), 8 GB, one run each. All ru
 
 Each worker adds about 30 MB of memory.
 
+### A real file
+
+589,230 lines of Docker + Pino logs, 1.1 GB (about four times the bytes of the synthetic file), M1, 8 GB, plugged in, one run each:
+
+| Version | Workers | Time | Speedup |
+|---|---|---|---|
+| Before Phase 1 | 1 | 8 min 33 s | |
+| End of Phase 1 | 1 | 2 min 7 s | 4.1× |
+| End of Phase 1 | 4 | 44 s | 11.6× |
+
+Power and memory conditions of the first run were not recorded. Both new runs stored identical data.
+
 ### Where the time goes
 
 Measured 2026-12-28, before the bulk insert, on an M1 (8 GB, plugged in) with 50,000 benchmark lines, each stage timed alone. Full ingest: 15.5 s.
@@ -153,3 +165,4 @@ Insert speed didn't change as the table grew from 0 to 200k rows.
 | 2026-12-28 | #12 | Issues are grouped once and reused until the logs change; the issues table moves to Phase 3 | Issues page on 600k lines, repeat loads: 570 ms → 20 ms |
 | 2026-12-28 | #13 | Files already ingested are skipped; `--replace` loads them again; each file is stored completely or not at all | skipping a 285 MB file: 0.7 s |
 | 2026-12-28 | #14 | Phase 1 wrap-up: README, threat model, summary | 600k lines with 1 worker, plugged in: 49.2 s |
+| 2026-12-28 | #15 | Real 589,230-line file measured | 8 min 33 s → 2 min 7 s with 1 worker, 44 s with 4 |
