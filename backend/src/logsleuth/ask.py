@@ -19,7 +19,7 @@ from logsleuth.guard import (
     looks_like_injection,
     unsafe_partial,
 )
-from logsleuth.issues import Issue, build_issues, merge_shared_requests
+from logsleuth.issues import Issue, current_issues, merge_shared_requests
 from logsleuth.prompt import build_messages, issue_rows, own_lines, question_kind, stamp
 
 OLDEST = datetime.min.replace(tzinfo=UTC)
@@ -139,7 +139,7 @@ def _overview(con) -> list[Issue]:
     come first by count, as the question asks about errors; warnings fill any
     remaining slots, still labeled WARN.
     """
-    issues = build_issues(store.rows_for_issues(con, request_ids=True))
+    issues = current_issues(con)
     merged = merge_shared_requests(issues)
     ranked = sorted(merged, key=lambda i: (i.level in ERROR_LEVELS, i.count), reverse=True)
     return ranked[:OVERVIEW_TOP]
@@ -187,7 +187,7 @@ def gather_context(con, question: str):
     if question_kind(question) == "overview":
         kind, suspects, related = "overview", _overview(con), []
     else:
-        issues = build_issues(store.rows_for_issues(con, request_ids=True))
+        issues = current_issues(con)
         onset = incident_onset(issues)
         for issue in issues:
             issue.phase = phase(issue, onset)

@@ -18,7 +18,7 @@ from pydantic import BaseModel, Field
 from logsleuth import store
 from logsleuth.ask import answer, prepare, stream_answer
 from logsleuth.guard import PromptBlocked
-from logsleuth.issues import build_issues
+from logsleuth.issues import current_issues
 
 app = FastAPI(title="LogSleuth", version="0.1.0")
 
@@ -99,7 +99,7 @@ def issues(con: Con, limit: Annotated[int, Query(ge=1, le=200)] = 50):
     return [IssueOut(template=i.template, level=i.level, count=i.count,
                      services=sorted(i.services), first_seen=i.first_seen,
                      last_seen=i.last_seen, sample=i.sample)
-            for i in build_issues(store.rows_for_issues(con))[:limit]]
+            for i in current_issues(con)[:limit]]
 
 
 @app.get("/trace/{request_id}", response_model=list[LogLine])

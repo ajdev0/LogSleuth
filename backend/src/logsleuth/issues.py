@@ -7,12 +7,15 @@ and "DB timeout after 3000ms on orders.insert" become one issue,
 from __future__ import annotations
 
 import re
+import threading
 from collections.abc import Iterable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 
 from drain3 import TemplateMiner
 from drain3.template_miner_config import TemplateMinerConfig
+
+from logsleuth import store
 
 # Our redaction tokens differ per person (<email:2568b9573c>), which would
 # split one problem into thousands of "issues". Collapse them to their type.
@@ -76,6 +79,25 @@ def build_issues(rows: Iterable[tuple]) -> list[Issue]:
         issue.template = miner.drain.id_to_cluster[cluster_id].get_template()
 
     return sorted(issues.values(), key=lambda i: i.count, reverse=True)
+
+
+_lock = threading.Lock()  # the API answers requests in several threads
+_remembered: tuple[tuple, list[Issue]] | None = None  # (data version, issues)
+
+
+def current_issues(con) -> list[Issue]:
+    """All issues in the database, grouped once and reused until the logs change."""
+    global _remembered
+    with _lock:  # two requests at once: the second waits instead of grouping again
+        # Read before the rows: if logs arrive in between, the next call groups again.
+        version = store.data_version(con)
+        if version and _remembered and _remembered[0] == version:
+            issues = _remembered[1]
+        else:
+            issues = build_issues(store.rows_for_issues(con, request_ids=True))
+            _remembered = (version, issues) if version else None
+    # Copies: callers set phase and also_seen_in, which must not reach the next question.
+    return [replace(i, also_seen_in=[]) for i in issues]
 
 
 def _placeholders(issue: Issue) -> int:
