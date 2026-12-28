@@ -121,7 +121,7 @@ def load(incident: str, workdir: Path, noise: float, confusers: bool = False):
     r = Redactor(b"eval-key-not-a-secret")
     for f in sorted(logs.glob("*.*")):
         if f.name != "pii_truth.jsonl":
-            store.insert_records(con, (r.redact_record(x) for x in parse_file(f)), incident)
+            store.insert_records(con, store.DEFAULT_PROJECT, (r.redact_record(x) for x in parse_file(f)), incident)
     return con
 
 
@@ -177,14 +177,14 @@ def _biggest(issues, words: list[str]):
 
 def true_counts(con, problems: dict[str, list[str]]) -> dict[str, int]:
     """Each problem's real total: the biggest issue whose template has one of its words."""
-    issues = build_issues(store.rows_for_issues(con))
+    issues = build_issues(store.rows_for_issues(con, store.DEFAULT_PROJECT))
     return {name: (b.count if (b := _biggest(issues, words)) else 0)
             for name, words in problems.items()}
 
 
 def true_warnings(con, problems: dict[str, list[str]]) -> list[str]:
     """The problems that are warnings, not errors (listed after all errors)."""
-    issues = build_issues(store.rows_for_issues(con))
+    issues = build_issues(store.rows_for_issues(con, store.DEFAULT_PROJECT))
     return [name for name, words in problems.items()
             if (b := _biggest(issues, words)) and b.level == "WARN"]
 
@@ -301,7 +301,7 @@ def main() -> int:
         with tempfile.TemporaryDirectory() as tmp:
             con = load(s["incident"], Path(tmp), noise)
             start = time.time()
-            result = ask.answer(con, s["question"])
+            result = ask.answer(con, store.DEFAULT_PROJECT, s["question"])
             seconds = time.time() - start
             counts = true_counts(con, s["problems"]) if "problems" in s else None
             warnings = true_warnings(con, s["problems"]) if "problems" in s else []

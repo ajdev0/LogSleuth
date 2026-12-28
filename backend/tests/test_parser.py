@@ -78,7 +78,7 @@ GOOD = '{"level":30,"msg":"still here"}'
 def test_one_bad_line_does_not_stop_the_ingest(line):
     con = store.connect(":memory:")
     records = [parse_line(text, "app.log") for text in (GOOD, line, GOOD)]
-    assert store.insert_records(con, records, "run1") == 3
+    assert store.insert_records(con, "default", records, "run1") == 3
 
 
 def test_broken_character_is_replaced_and_real_emoji_kept():

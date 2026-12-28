@@ -27,11 +27,11 @@ def test_logs_are_wrapped_in_unguessable_tags():
 def test_answer_never_sends_raw_pii(monkeypatch):
     con = store.connect(":memory:")
     con.execute("INSERT INTO logs VALUES (now(), 'gw', 'ERROR', 'r-1', "
-                "'failed user=<email:abcdef0123>', '', 'x', 'r')")
+                "'failed user=<email:abcdef0123>', '', 'x', 'r', 'default')")
     sent = {}
     monkeypatch.setattr(ask.embed, "embed", lambda texts: [[1.0, 0.0]] * len(texts))
     monkeypatch.setattr(ask.llm, "chat", lambda m: sent.setdefault("m", m) and "ok")
-    result = ask.answer(con, "why did it fail?")
+    result = ask.answer(con, "default", "why did it fail?")
     text = " ".join(m["content"] for m in sent["m"])
     assert "<email:abcdef0123>" in text and "@" not in text
     assert result.lines

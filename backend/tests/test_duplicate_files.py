@@ -1,4 +1,3 @@
-import duckdb
 import pytest
 from typer.testing import CliRunner
 
@@ -95,14 +94,3 @@ def test_a_failed_file_stores_nothing_and_can_be_tried_again(tmp_path, ingest, m
 
 def test_empty_files_are_not_duplicates_of_each_other(tmp_path, ingest):
     assert "skipped" not in ingest(write(tmp_path / "a.log"), write(tmp_path / "b.log")).output
-
-
-def test_a_database_from_before_this_table_keeps_its_logs(tmp_path, ingest):
-    a = write(tmp_path / "a.log", "one")
-    ingest(a)
-    con = duckdb.connect(str(tmp_path / "t.duckdb"))
-    con.execute("DROP TABLE files")
-    con.close()
-    assert store.search(store.connect(read_only=True))  # reading works without the table
-    ingest(write(tmp_path / "b.log", "two"))
-    assert messages() == ["one", "two"]

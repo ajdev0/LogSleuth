@@ -49,6 +49,9 @@ Log files ──► [ingest: parse + redact] ──► DuckDB ──► [retriev
 | Another website acts in the user's name (CSRF) | The cookie is `SameSite=Strict`, and changes need a header tied to the session. Login accepts only JSON, which other sites can't send | `auth.py` |
 | Password guessing | After 5 wrong tries for an account from one address, waits grow from 30 seconds to 15 minutes; 20 tries per address across accounts | `auth.Throttle` |
 | Finding out who has an account | Unknown emails and wrong passwords get the same answer after the same slow check | `accounts.check_login` |
+| Logs of one project show up in another | Every storage function requires a project, and the database refuses lines without one. Issues are remembered per project. Tests compare each reading function with and without a second project | `store.py`, `issues.py`, `tests/test_projects.py` |
+| "Already ingested" tells one project what another loaded | Duplicate files are checked within the project only | `store.find_file` |
+| Migrating damages or loses logs | Runs only on request, copies the file first, checks the row counts, and changes everything or nothing | `migrate.py`, `tests/test_projects.py` |
 | Redaction misses values | Benchmark with an answer key; CI fails below 99% recall | `benchmarks/pii.py` |
 | Missing HMAC key leads to weak tokens | Ingest refuses to run without a key (fails closed); compose refuses to start | `Redactor.from_env()`, `compose.yaml` |
 | Tokens reversed by guessing | Keyed HMAC-SHA256, so guesses can't be checked without the key | `redactor.py` |
@@ -67,7 +70,7 @@ Log files ──► [ingest: parse + redact] ──► DuckDB ──► [retriev
 ## Out of scope (v1)
 
 - **People who can use the terminal or open the database files.** The commands don't ask for a login, because whoever can run them can already read the files.
-- **Separating several users.** There is one account so far; it sees everything.
+- **Separating several users.** Logs are stored per project, but there is only one account so far and no roles yet.
 - **Encryption at rest.** The database file is not encrypted; rely on disk encryption.
 - **Un-masking.** Original values are never stored, so they can't be recovered — by design.
 - **Personal data the detectors don't recognize** (names in free text, unusual ID formats, non-English formats).
@@ -85,6 +88,7 @@ Log files ──► [ingest: parse + redact] ──► DuckDB ──► [retriev
 - **Log times are not masked.** A 10- or 13-digit number starting with 1, right after a `time`, `ts` or `timestamp` key, is left as it is. A national ID logged under such a key would be too.
 - **Raw lines pass between processes with `--workers`.** They and the HMAC key travel through local pipes, never to disk or a command line.
 - **File fingerprints are plain SHA-256.** Someone with the database could confirm a guess of a file's entire content, which is realistic only for tiny files.
+- **Migration backups hold the same logs.** They stay next to the database until someone deletes them.
 - **Fixes don't reach data already stored.** After a redaction fix, load the files again: `--replace` for files LogSleuth recognizes, a new database for ones loaded before it kept fingerprints.
 
 ## Reporting a vulnerability

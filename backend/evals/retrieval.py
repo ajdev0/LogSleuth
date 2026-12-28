@@ -54,7 +54,7 @@ def main() -> int:
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as tmp:
         con = load("bad_config", Path(tmp), 0.3, confusers=True)
-        issues = build_issues(store.rows_for_issues(con))
+        issues = build_issues(store.rows_for_issues(con, store.DEFAULT_PROJECT))
         con.close()
     print(f"{len(issues)} issues. Hit = expected issue in the top {TOP}. Number = its rank.\n")
     print(f"{'question':<42}" + "".join(f"{name:>10}" for name in METHODS))

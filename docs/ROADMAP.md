@@ -67,7 +67,7 @@ Access control (before the upload UI):
   - [ ] Invite links and managing members (last, once the limits below are in place)
 - [ ] Projects and roles: Admin, Member, Ingest token
 - [ ] One authorization function: `can(user, action, project)`
-- [ ] Project scope in every storage query
+- [x] Project scope in every storage query, `--project`, and `logsleuth migrate` for existing databases (#20)
 - [ ] The AI runs as the user, with a fail-closed evidence scope check
 - [ ] Audit log
 - [ ] Isolation test in CI
@@ -185,3 +185,4 @@ Insert speed didn't change as the table grew from 0 to 200k rows.
 | 2026-12-28 | #17 | Accounts file, password hashing and `create-owner` | one password check: 28 ms, 64 MiB |
 | 2026-12-29 | #18 | Sign-in endpoints; the other endpoints don't need a login yet | 16 new tests, 228 in total |
 | 2026-12-29 | #19 | Login page; every endpoint is closed unless listed as open; Docker listens on this computer only | 230 tests; login flows checked in a browser |
+| 2026-12-29 | #20 | Every log line belongs to a project; `logsleuth migrate` moves older databases | migrating 600k lines: 0.4 s, data identical; ingest speed unchanged |

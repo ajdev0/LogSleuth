@@ -34,13 +34,19 @@ def get_con() -> Iterator[duckdb.DuckDBPyConnection]:
     Short-lived: DuckDB allows one writer at a time, so holding a connection
     open would block `logsleuth ingest` from running.
     """
-    con = store.connect(read_only=True)
+    try:
+        con = store.connect(read_only=True)
+    except store.NeedsMigration as e:
+        raise HTTPException(status_code=503, detail=str(e)) from e
     try:
         yield con
     finally:
         con.close()
 
 
+# Until projects can be chosen in the web UI, it shows the default one. Only the owner has an
+# account so far.
+PROJECT = store.DEFAULT_PROJECT
 Con = Annotated[duckdb.DuckDBPyConnection, Depends(get_con)]
 
 
@@ -77,14 +83,14 @@ def logs(con: Con, q: str | None = None, service: str | None = None,
          # Capped so one request can't pull millions of rows and freeze the server.
          limit: Annotated[int, Query(ge=1, le=500)] = 50):
     """Search stored (already redacted) logs, newest first."""
-    rows = store.search(con, q, service, level, limit)
+    rows = store.search(con, PROJECT, q, service, level, limit)
     return [LogLine(ts=r[0], service=r[1], level=r[2], message=r[3]) for r in rows]
 
 
 @app.get("/runs", response_model=list[Run])
 def runs(con: Con, limit: Annotated[int, Query(ge=1, le=100)] = 20):
     """List recent ingest runs with counts of what was redacted."""
-    return store.list_runs(con, limit)
+    return store.list_runs(con, PROJECT, limit)
 
 class IssueOut(BaseModel):
     """One distinct problem, as shown in the Issues list."""
@@ -103,7 +109,7 @@ def issues(con: Con, limit: Annotated[int, Query(ge=1, le=200)] = 50):
     return [IssueOut(template=i.template, level=i.level, count=i.count,
                      services=sorted(i.services), first_seen=i.first_seen,
                      last_seen=i.last_seen, sample=i.sample)
-            for i in current_issues(con)[:limit]]
+            for i in current_issues(con, PROJECT)[:limit]]
 
 
 @app.get("/trace/{request_id}", response_model=list[LogLine])
@@ -111,7 +117,7 @@ def trace(con: Con,
           # Only safe ID characters: rejects junk before it reaches the database.
           request_id: Annotated[str, Path(pattern=r"^[\w-]{1,64}$")]):
     """Every line for one request across all services, in time order."""
-    rows = store.trace(con, request_id)
+    rows = store.trace(con, PROJECT, request_id)
     if not rows:
         raise HTTPException(status_code=404, detail="No lines for this request ID")
     return [LogLine(ts=r[0], service=r[1], level=r[2], message=r[3]) for r in rows]
@@ -133,7 +139,7 @@ class AskOut(BaseModel):
 def ask_question(body: AskIn, con: Con):
     """Answer a question about the logs with the local LLM, citing evidence lines."""
     try:
-        result = answer(con, body.question)
+        result = answer(con, PROJECT, body.question)
     except PromptBlocked as e:
         # 422: the request itself is the problem (it contains raw sensitive data).
         raise HTTPException(status_code=422, detail=str(e)) from e
@@ -152,7 +158,7 @@ def ask_question(body: AskIn, con: Con):
 def flags(con: Con):
     """Log lines that look like attempts to manipulate the AI (prompt injection)."""
     return [LogLine(ts=r[0], service=r[1], level=r[2], message=r[3])
-            for r in store.injection_attempts(con)]
+            for r in store.injection_attempts(con, PROJECT)]
 
 def _sse(event: dict) -> str:
     """One Server-Sent Event: a 'data:' line, then a blank line."""
@@ -165,7 +171,7 @@ def ask_stream(body: AskIn, con: Con):
     # Do all database work and the input guard BEFORE streaming starts, so a
     # blocked prompt still gets a proper 422 and no connection is held open.
     try:
-        prepared = prepare(con, body.question)
+        prepared = prepare(con, PROJECT, body.question)
     except PromptBlocked as e:
         raise HTTPException(status_code=422, detail=str(e)) from e
     evidence = [LogLine(ts=r[0], service=r[1], level=r[2], message=r[3]).model_dump(mode="json")

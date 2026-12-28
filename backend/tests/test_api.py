@@ -6,22 +6,28 @@ from logsleuth.api import app
 from tests.test_store import rec
 
 
-@pytest.fixture
-def client(tmp_path, monkeypatch):
-    db = str(tmp_path / "api.duckdb")
-    con = store.connect(db)
-    store.insert_records(con, [rec("DB timeout"), rec("all good", "INFO")], "run1")
-    store.record_run(con, "run1", ["app.log"], 2, {"email": 3})
-    con.close()
-    monkeypatch.setenv("LOGSLEUTH_DB", db)
-    monkeypatch.delenv("LOGSLEUTH_ACCOUNTS_DB", raising=False)
+def signed_in(client):
+    """The client, signed in as the owner."""
     con = accounts.connect()
     accounts.create_owner(con, "owner@example.com", "made up words for tests")
     token = accounts.start_session(
         con, accounts.check_login(con, "owner@example.com", "made up words for tests"))
     con.close()
-    return TestClient(app, cookies={auth.COOKIE: token},
-                      headers={auth.CSRF_HEADER: accounts.csrf_token(token)})
+    client.cookies.set(auth.COOKIE, token)
+    client.headers[auth.CSRF_HEADER] = accounts.csrf_token(token)
+    return client
+
+
+@pytest.fixture
+def client(tmp_path, monkeypatch):
+    db = str(tmp_path / "api.duckdb")
+    con = store.connect(db)
+    store.insert_records(con, "default", [rec("DB timeout"), rec("all good", "INFO")], "run1")
+    store.record_run(con, "default", "run1", ["app.log"], 2, {"email": 3})
+    con.close()
+    monkeypatch.setenv("LOGSLEUTH_DB", db)
+    monkeypatch.delenv("LOGSLEUTH_ACCOUNTS_DB", raising=False)
+    return signed_in(TestClient(app))
 
 
 def test_logs_filtering(client):
