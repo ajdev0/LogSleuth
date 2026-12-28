@@ -20,7 +20,7 @@ jobs:
       - run: uv run --with faker python ../demo/generate_logs.py --out ../demo/logs
       - run: uv run python benchmarks/pii.py
       # Speed gate: fail if ingest gets much slower, loses lines or leaks planted values.
-      - run: uv run --with faker==40.83.0 python benchmarks/ingest.py --lines 50000 --max-seconds 60
+      - run: uv run --with faker==40.83.0 python benchmarks/ingest.py --lines 50000 --max-seconds 20
 
   frontend:
     runs-on: ubuntu-latest

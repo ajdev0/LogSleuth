@@ -14,9 +14,9 @@ LogSleuth v2: from a working demo to a lightweight, self-hosted product. One pul
 
 - [x] Perf benchmark (`backend/benchmarks/ingest.py`), baseline recorded, smaller run in CI with a time budget
 - [x] Profile the ingest path; top 10 hotspots in the PR (#4)
-- [ ] Fix the measured hotspots, one PR each where practical
+- [x] Fix the measured hotspots, one PR each where practical
   - [x] Bulk insert (#5)
-  - [ ] Cheaper detector prechecks
+  - [x] Cheaper detector prechecks (#6)
 - [ ] Optional workers: `--workers N` (default 1), after single-core work is done
 - [ ] Issues at ingest time: persisted Drain state and an incrementally updated `issues` table
 - [ ] Ingest dedupe by SHA-256, plus `--replace`
@@ -81,6 +81,7 @@ Upload:
 | 2026-12-28 | First baseline, on battery: not comparable with the rows below | 284.5 s | 2,109 | M1, 8 GB, ~39% memory free, other apps open |
 | 2026-12-28 | Baseline, rerun plugged in | 186.9 s | 3,210 | M1, 8 GB, 61% memory free |
 | 2026-12-28 | Bulk insert (#5) | 79.2 s | 7,580 | M1, 8 GB, 58% memory free |
+| 2026-12-28 | Cheaper detector prechecks (#6) | 52.2 s | 11,493 | M1, 8 GB, 48% memory free |
 
 ### Where the time goes
 
@@ -108,3 +109,4 @@ Insert speed didn't change as the table grew from 0 to 200k rows.
 | 2026-12-28 | #3 | Focused answers for background issues; issues labeled by when they started | targeted evals 9/9, no regression elsewhere |
 | 2026-12-28 | #4 | Profiled ingest; `--profile` option for the benchmark | insert is 60% of the time; a bulk insert prototype is about 28× faster |
 | 2026-12-28 | #5 | Bulk insert: whole columns per batch | ingest 186.9 s → 79.2 s |
+| 2026-12-28 | #6 | Faster detectors with identical matches | ingest 79.2 s → 52.2 s (goal: under 60 s) |
