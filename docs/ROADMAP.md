@@ -70,9 +70,9 @@ Access control (before the upload UI):
   - [ ] Ingest token
 - [x] One authorization function: `can(user, action, project)` (#21)
 - [x] Project scope in every storage query, `--project`, and `logsleuth migrate` for existing databases (#20)
-- [ ] The AI runs as the user, with a fail-closed evidence scope check
+- [x] The AI runs as the user, with a fail-closed evidence scope check (#22)
 - [ ] Audit log
-- [ ] Isolation test in CI
+- [x] Isolation test in CI (#22)
 
 Upload:
 
@@ -189,3 +189,4 @@ Insert speed didn't change as the table grew from 0 to 200k rows.
 | 2026-12-29 | #19 | Login page; every endpoint is closed unless listed as open; Docker listens on this computer only | 230 tests; login flows checked in a browser |
 | 2026-12-29 | #20 | Every log line belongs to a project; `logsleuth migrate` moves older databases | migrating 600k lines: 0.4 s, data identical; ingest speed unchanged |
 | 2026-12-29 | #21 | Roles, `can()`, endpoints per project, project switcher, `create-project` | every project endpoint refuses people without a role |
+| 2026-12-29 | #22 | The AI never gets lines from another project; isolation test in CI | prompts unchanged; 30/30 answers, 6/6 retrieval |

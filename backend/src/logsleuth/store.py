@@ -174,19 +174,35 @@ def search(con, project: str, text=None, service=None, level=None, limit=50):
     if level:
         where.append("level = ?")
         params.append(level.upper())
-    sql = "SELECT ts, service, level, message FROM logs WHERE " + " AND ".join(where)
+    sql = "SELECT ts, service, level, message, project_id FROM logs WHERE " + " AND ".join(where)
     sql += " ORDER BY ts DESC NULLS LAST LIMIT ?"
     params.append(limit)
-    return con.execute(sql, params).fetchall()
+    return [Line.of(r) for r in con.execute(sql, params).fetchall()]
 
 
 def list_runs(con, project: str, limit: int = 20) -> list[dict]:
     """Recent ingest runs, newest first, with counts of what was redacted."""
     rows = con.execute(
-        "SELECT run_id, started_at, files, lines, pii_counts FROM runs "
+        "SELECT run_id, started_at, files, lines, pii_counts, project_id FROM runs "
         "WHERE project_id = ? ORDER BY started_at DESC LIMIT ?", [project, limit]).fetchall()
     return [{"run_id": r[0], "started_at": r[1], "files": json.loads(r[2]),
-             "lines": r[3], "pii_counts": json.loads(r[4])} for r in rows]
+             "lines": r[3], "pii_counts": json.loads(r[4]), "project": r[5]} for r in rows]
+
+class Line(tuple):
+    """A row that remembers which project the database says it belongs to.
+
+    Not one of the fields, so it never gets into a prompt. It comes from the row itself,
+    not from the question, so guard.check_scope notices if a filter ever fails.
+    """
+    project: str
+
+    @classmethod
+    def of(cls, row: tuple) -> Line:
+        *fields, project = row
+        line = cls(fields)
+        line.project = project
+        return line
+
 
 def data_version(con, project: str) -> tuple | None:
     """Changes whenever the project's logs are added or replaced. None for an in-memory database.
@@ -212,16 +228,21 @@ def rows_for_issues(con, project: str, levels=("ERROR", "WARN", "FATAL"), reques
     # The f-strings only insert column names and "?, ?, ?"; values are still parameters.
     placeholders = ", ".join("?" * len(levels))
     extra = ", request_id" if request_ids else ""
-    return con.execute(
-        f"SELECT ts, service, level, message{extra} FROM logs "
+    rows = con.execute(
+        f"SELECT ts, service, level, message{extra}, project_id FROM logs "
         f"WHERE project_id = ? AND level IN ({placeholders}) ORDER BY ts",
         [project, *levels]).fetchall()
+    return [Line.of(r) for r in rows]
+
 
 def trace(con, project: str, request_id: str):
     """Every line for one request, across all services, in time order."""
-    return con.execute(
-        "SELECT ts, service, level, message FROM logs "
-        "WHERE project_id = ? AND request_id = ? ORDER BY ts, service", [project, request_id]).fetchall()
+    rows = con.execute(
+        "SELECT ts, service, level, message, project_id FROM logs "
+        "WHERE project_id = ? AND request_id = ? ORDER BY ts, service",
+        [project, request_id]).fetchall()
+    return [Line.of(r) for r in rows]
+
 
 # Phrases typical of attempts to hijack an AI through text it reads.
 INJECTION_PATTERNS = [
@@ -236,7 +257,8 @@ INJECTION_PATTERNS = [
 def injection_attempts(con, project: str, limit: int = 50):
     """Log lines that look like prompt-injection attempts, newest first."""
     # regexp_matches with 'i' = case-insensitive; same pattern retrieval uses.
-    return con.execute(
-        "SELECT ts, service, level, message FROM logs "
+    rows = con.execute(
+        "SELECT ts, service, level, message, project_id FROM logs "
         "WHERE project_id = ? AND regexp_matches(message, ?, 'i') ORDER BY ts DESC LIMIT ?",
         [project, INJECTION_PATTERN, limit]).fetchall()
+    return [Line.of(r) for r in rows]

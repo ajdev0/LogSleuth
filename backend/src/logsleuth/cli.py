@@ -5,7 +5,7 @@ uses too, so behavior is identical in the CLI and the web UI.
 """
 import hashlib
 import uuid
-from contextlib import closing
+from contextlib import closing, contextmanager
 from pathlib import Path
 from typing import Annotated
 
@@ -13,7 +13,7 @@ import typer
 
 from logsleuth import accounts, migrate, store
 from logsleuth.ask import answer
-from logsleuth.guard import PromptBlocked
+from logsleuth.guard import PromptBlocked, ScopeError, check_scope
 from logsleuth.issues import current_issues
 from logsleuth.parser import read_lines
 from logsleuth.pipeline import Pipeline
@@ -48,6 +48,15 @@ def _open(read_only: bool = False):
     except store.NeedsMigration as e:
         typer.echo(str(e), err=True)
         raise typer.Exit(1) from e
+
+
+@contextmanager
+def _stop_on_scope_error():
+    try:
+        yield
+    except ScopeError as e:
+        typer.echo(str(e), err=True)
+        raise typer.Exit(2) from e
 
 
 def _files(paths: list[Path]):
@@ -133,7 +142,10 @@ def search(text: Annotated[str | None, typer.Argument()] = None,
            project: Project = store.DEFAULT_PROJECT):
     """Search stored logs."""
     con = _open(read_only=True)
-    for ts, svc, lvl, msg in store.search(con, project, text, service, level, limit):
+    rows = store.search(con, project, text, service, level, limit)
+    with _stop_on_scope_error():
+        check_scope(project, rows)
+    for ts, svc, lvl, msg in rows:
         when = f"{ts:%H:%M:%S}" if ts else "--:--:--"
         typer.echo(f"{when} {svc or '?':<13} {lvl or '?':<5} {msg}")
 
@@ -141,7 +153,9 @@ def search(text: Annotated[str | None, typer.Argument()] = None,
 def issues(limit: int = 10, project: Project = store.DEFAULT_PROJECT):
     """Show distinct problems, biggest first."""
     con = _open(read_only=True)
-    for i in current_issues(con, project)[:limit]:
+    with _stop_on_scope_error():
+        found = current_issues(con, project)
+    for i in found[:limit]:
         last = f"{i.last_seen:%H:%M:%S}" if i.last_seen else "--:--:--"
         typer.echo(f"{i.count:>6}  {i.level:<5} last {last}  "
                    f"[{', '.join(sorted(i.services))}]  {i.template}")
@@ -151,6 +165,8 @@ def trace(request_id: str, project: Project = store.DEFAULT_PROJECT):
     """Show one request's journey across services, with timing."""
     con = _open(read_only=True)
     rows = store.trace(con, project, request_id)
+    with _stop_on_scope_error():
+        check_scope(project, rows)
     if not rows:
         typer.echo(f"No lines found for {request_id}")
         raise typer.Exit(1)
@@ -166,7 +182,7 @@ def ask(question: str, project: Project = store.DEFAULT_PROJECT):
     con = _open(read_only=True)
     try:
         result = answer(con, project, question)
-    except PromptBlocked as e:
+    except (PromptBlocked, ScopeError) as e:
         typer.echo(str(e))
         raise typer.Exit(2)
     typer.echo(result.text)

@@ -52,6 +52,7 @@ Log files ──► [ingest: parse + redact] ──► DuckDB ──► [retriev
 | Someone opens a project they weren't added to | `can()` decides every request from one table of rules, and unknown combinations are refused. A test calls every project endpoint as people without a role | `access.py`, `tests/test_access.py` |
 | Finding out which projects exist | A project without access and a missing one get the same "not found" | `auth.allowed` |
 | The owner reads projects unnoticed | The owner has no reading rights by default, only in the first project and in ones they create | `access.py` |
+| A bug lets another project's logs reach the AI, a page or a command | Each line carries the project stored in its own database row. If one doesn't match, the request stops: nothing is shown and the model is never called. A test in CI breaks the filters on purpose to prove it | `guard.check_scope`, `tests/test_isolation.py` |
 | Logs of one project show up in another | Every storage function requires a project, and the database refuses lines without one. Issues are remembered per project. Tests compare each reading function with and without a second project | `store.py`, `issues.py`, `tests/test_projects.py` |
 | "Already ingested" tells one project what another loaded | Duplicate files are checked within the project only | `store.find_file` |
 | Migrating damages or loses logs | Runs only on request, copies the file first, checks the row counts, and changes everything or nothing | `migrate.py`, `tests/test_projects.py` |

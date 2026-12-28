@@ -16,6 +16,7 @@ from logsleuth import embed, llm, store
 from logsleuth.guard import (
     check_answer,
     check_prompt,
+    check_scope,
     looks_like_injection,
     unsafe_partial,
 )
@@ -214,8 +215,9 @@ def gather_context(con, project: str, question: str):
     return kind, suspects, related, lines, onset
 
 def prepare(con, project: str, question: str) -> Prepared:
-    """Gather evidence and build a checked prompt. Raises PromptBlocked if unsafe."""
+    """Gather evidence and build a checked prompt. Raises PromptBlocked or ScopeError if unsafe."""
     kind, suspects, related, lines, onset = gather_context(con, project, question)
+    check_scope(project, lines, [*suspects, *related])  # the last step before the prompt
     messages = build_messages(question, suspects, related, lines, onset, kind)
     check_prompt("\n".join(m["content"] for m in messages))  # before: fails closed
     return Prepared(kind, messages, lines, suspects if kind != "incident" else [], onset)

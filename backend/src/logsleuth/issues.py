@@ -16,6 +16,7 @@ from drain3 import TemplateMiner
 from drain3.template_miner_config import TemplateMinerConfig
 
 from logsleuth import store
+from logsleuth.guard import check_scope
 
 # Our redaction tokens differ per person (<email:2568b9573c>), which would
 # split one problem into thousands of "issues". Collapse them to their type.
@@ -41,6 +42,7 @@ class Issue:
     # First two and last occurrence: compact evidence for the AI to reason about.
     examples: list[tuple] = field(default_factory=list)
     last_example: tuple | None = None
+    projects: set[str | None] = field(default_factory=set)  # where the counted lines came from
     request_ids: set[str] = field(default_factory=set)  # only when rows carry them
     # Smaller issues logged for the same requests, e.g. the gateway's 503 for a failed SMS.
     also_seen_in: list[Issue] = field(default_factory=list)
@@ -57,12 +59,14 @@ def build_issues(rows: Iterable[tuple]) -> list[Issue]:
 
     for row in rows:
         ts, service, level, message, *rest = row
-        row = (ts, service, level, message)  # examples keep the four display fields
+        project = getattr(row, "project", None)
+        row = store.Line.of((ts, service, level, message, project))  # the four display fields
         cluster_id = miner.add_log_message(normalize(message))["cluster_id"]
         # Same template at different levels (WARN vs ERROR) = separate issues.
         issue = issues.setdefault((cluster_id, level),
                                   Issue(template="", level=level, sample=message))
         issue.count += 1
+        issue.projects.add(project)
         if service:
             issue.services.add(service)
         if ts:
@@ -97,6 +101,7 @@ def current_issues(con, project: str) -> list[Issue]:
             issues = _remembered[key][1]
         else:
             issues = build_issues(store.rows_for_issues(con, project, request_ids=True))
+            check_scope(project, issues=issues)  # before anything is shown or remembered
             if key:
                 _remembered.pop(key, None)  # so the newest is always last
                 _remembered[key] = (version, issues)
