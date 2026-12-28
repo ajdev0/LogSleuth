@@ -54,9 +54,12 @@ DETECTORS = [
     Detector("email", re.compile(r"\b[\w.+-]+@[\w-]+(?:\.[\w-]+)+\b"), 80, needs=("@",)),
     # Precise location is personal data (it can reveal home or work). Matches a
     # decimal after location keys, in query strings (lat=24.7) and JSON ("lat":24.7).
+    # Key and value may be quoted ("lat":"24.7"), also with escaped quotes, as in JSON
+    # stored inside a string.
     # Priority above cards and phones, which long coordinates were mistaken for.
     Detector("geo", re.compile(
-        r'(?i)\b(?:lat|latitude|lng|lon|long|longitude)"?\s*[=:]\s*(?P<v>-?\d{1,3}\.\d+)'), 75,
+        r'(?i)\b(?:lat|latitude|lng|lon|long|longitude)\\*["\']?\s*[=:]\s*\\*["\']?'
+        r'(?P<v>[+-]?\d{1,3}\.\d+)'), 75,
              needs=("lat", "lng", "lon")),
     # Real cards start with 2-6 (issuer prefix) and are never preceded by "+";
     # this stops phone numbers like 001-564-217-0805 being labeled as cards.
