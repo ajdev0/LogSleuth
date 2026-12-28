@@ -83,6 +83,18 @@ def _may_match(det: Detector, lowered: str) -> bool:
     return not det.needs
 
 
+# Pino writes the time as a bare number ("time": 1796135400123), which looks like a phone
+# number or a national ID. Only this exact shape is let through: a 10-digit (seconds) or
+# 13-digit (milliseconds) number starting with 1, right after one of the time keys that
+# parser.py reads. Any other number under these keys is still masked.
+EPOCH = re.compile(r"1\d{9}(?:\d{3})?")
+TIME_KEYS = tuple(f'"{key}":{space}' for key in ("time", "ts", "timestamp") for space in ("", " "))
+
+
+def _is_log_time(text: str, start: int, end: int) -> bool:
+    return text.endswith(TIME_KEYS, 0, start) and bool(EPOCH.fullmatch(text, start, end))
+
+
 def find_spans(text: str) -> list[tuple[int, int, str]]:
     """Return (start, end, kind) for every sensitive value in text.
 
@@ -100,6 +112,8 @@ def find_spans(text: str) -> list[tuple[int, int, str]]:
             start, end = m.span("v") if "v" in det.pattern.groupindex else m.span()
             value = text[start:end]
             if det.validate and not det.validate(value):
+                continue
+            if _is_log_time(text, start, end):
                 continue
             found.append((start, end, det.priority, det.kind))
     found.sort(key=lambda s: (-s[2], s[0]))
