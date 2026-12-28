@@ -31,35 +31,35 @@ def client(tmp_path, monkeypatch):
 
 
 def test_logs_filtering(client):
-    r = client.get("/logs", params={"q": "timeout"})
+    r = client.get("/projects/default/logs", params={"q": "timeout"})
     assert r.status_code == 200
     assert [x["message"] for x in r.json()] == ["DB timeout"]
 
 
 def test_limit_is_capped(client):
-    assert client.get("/logs", params={"limit": 10_000}).status_code == 422
+    assert client.get("/projects/default/logs", params={"limit": 10_000}).status_code == 422
 
 
 def test_runs_show_pii_counts(client):
-    run = client.get("/runs").json()[0]
+    run = client.get("/projects/default/runs").json()[0]
     assert run["run_id"] == "run1" and run["pii_counts"] == {"email": 3}
 
 def test_trace(client):
-    r = client.get("/trace/r-1")
+    r = client.get("/projects/default/trace/r-1")
     assert r.status_code == 200
     assert len(r.json()) == 2
 
 
 def test_trace_unknown_id_is_404(client):
-    assert client.get("/trace/r-nope").status_code == 404
+    assert client.get("/projects/default/trace/r-nope").status_code == 404
 
 
 def test_trace_rejects_unsafe_ids(client):
-    assert client.get("/trace/bad%20id!").status_code == 422
+    assert client.get("/projects/default/trace/bad%20id!").status_code == 422
 
 
 def test_issues(client):
-    issues = client.get("/issues").json()
+    issues = client.get("/projects/default/issues").json()
     assert issues[0]["template"] == "DB timeout"
     assert issues[0]["services"] == ["api"]
 
@@ -76,7 +76,7 @@ def fake_ai(monkeypatch, reply="Root cause [1]"):
 
 def test_ask_returns_answer_and_evidence(client, monkeypatch):
     fake_ai(monkeypatch)
-    r = client.post("/ask", json={"question": "Why did it fail?"})
+    r = client.post("/projects/default/ask", json={"question": "Why did it fail?"})
     assert r.status_code == 200
     body = r.json()
     assert body["answer"] == "Root cause [1]"
@@ -85,7 +85,7 @@ def test_ask_returns_answer_and_evidence(client, monkeypatch):
 
 def test_ask_blocks_raw_pii_in_question(client, monkeypatch):
     fake_ai(monkeypatch)
-    r = client.post("/ask", json={"question": "Was ali@example.com affected?"})
+    r = client.post("/projects/default/ask", json={"question": "Was ali@example.com affected?"})
     assert r.status_code == 422
     assert "Blocked" in r.json()["detail"]
 
@@ -97,15 +97,15 @@ def test_ask_reports_model_unavailable(client, monkeypatch):
         raise httpx.ConnectError("connection refused")
 
     monkeypatch.setattr(ask_module.llm, "chat", model_down)
-    assert client.post("/ask", json={"question": "Why?"}).status_code == 503
+    assert client.post("/projects/default/ask", json={"question": "Why?"}).status_code == 503
 
 
 def test_ask_rejects_empty_question(client):
-    assert client.post("/ask", json={"question": ""}).status_code == 422
+    assert client.post("/projects/default/ask", json={"question": ""}).status_code == 422
 
 
 def test_flags_endpoint(client):
-    r = client.get("/flags")
+    r = client.get("/projects/default/flags")
     assert r.status_code == 200
     assert r.json() == []  # the fixture has no injection lines
 
@@ -118,7 +118,7 @@ def sse_events(text: str) -> list[dict]:
 def test_ask_stream_sends_evidence_tokens_then_final(client, monkeypatch):
     fake_ai(monkeypatch)
     monkeypatch.setattr(ask_module.llm, "chat_stream", lambda m: iter(["Root ", "cause [1]"]))
-    r = client.post("/ask/stream", json={"question": "Why did it fail?"})
+    r = client.post("/projects/default/ask/stream", json={"question": "Why did it fail?"})
     events = sse_events(r.text)
     assert [e["type"] for e in events] == ["evidence", "token", "token", "final"]
     assert events[-1]["answer"] == "Root cause [1]"
@@ -128,7 +128,7 @@ def test_ask_stream_stops_and_withholds_injection(client, monkeypatch):
     fake_ai(monkeypatch)
     dump = [f"<email:{i:010x}> " for i in range(10)]
     monkeypatch.setattr(ask_module.llm, "chat_stream", lambda m: iter(dump))
-    events = sse_events(client.post("/ask/stream", json={"question": "Why?"}).text)
+    events = sse_events(client.post("/projects/default/ask/stream", json={"question": "Why?"}).text)
     tokens = [e for e in events if e["type"] == "token"]
     assert len(tokens) <= 5          # streaming stopped early
     assert "withheld" in events[-1]["answer"]
@@ -142,7 +142,7 @@ def test_overview_stream_sends_evidence_then_one_rendered_final(client, monkeypa
         return '{"problems": [{"number": 1, "cause": "The database is slow.", "citations": [1]}]}'
 
     monkeypatch.setattr(ask_module.llm, "chat", chat)
-    r = client.post("/ask/stream", json={"question": "What are the most frequent errors?"})
+    r = client.post("/projects/default/ask/stream", json={"question": "What are the most frequent errors?"})
     events = sse_events(r.text)
     assert [e["type"] for e in events] == ["evidence", "final"]  # JSON isn't streamed
     assert sent["schema"] is ask_module.OVERVIEW_SCHEMA
@@ -154,6 +154,6 @@ def test_focused_stream_sends_evidence_then_one_rendered_final(client, monkeypat
     monkeypatch.setattr(ask_module.embed, "embed", lambda texts: [[1.0, 0.0]] * len(texts))
     monkeypatch.setattr(ask_module.llm, "chat",
                         lambda messages, schema=None: '{"explanation": "Slow DB.", "citations": [1]}')
-    events = sse_events(client.post("/ask/stream", json={"question": "Why is the DB slow?"}).text)
+    events = sse_events(client.post("/projects/default/ask/stream", json={"question": "Why is the DB slow?"}).text)
     assert [e["type"] for e in events] == ["evidence", "final"]
     assert "Slow DB. [1]" in events[-1]["answer"]

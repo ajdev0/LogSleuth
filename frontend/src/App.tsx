@@ -45,7 +45,7 @@ export default function App() {
   return (
     <BrowserRouter>
       <Routes>
-        <Route element={<Layout email={session.email} notice={notice} onLogout={logout} />}>
+        <Route element={<Layout email={session.email} projects={session.projects} notice={notice} onLogout={logout} />}>
           <Route index element={<Issues />} />
           <Route path="logs" element={<LogExplorer />} />
           <Route path="ask" element={<AskAI />} />

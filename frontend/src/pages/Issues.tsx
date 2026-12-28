@@ -1,13 +1,15 @@
 import { useEffect, useState } from 'react'
 import { api, type Issue } from '../api'
+import { useProject } from '../project'
 
 export default function Issues() {
+  const project = useProject()
   const [issues, setIssues] = useState<Issue[]>([])
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
-    api.issues().then(setIssues).catch((e) => setError(String(e)))
-  }, [])
+    api.issues(project).then(setIssues).catch((e) => setError(String(e)))
+  }, [project])
 
   return (
     <>

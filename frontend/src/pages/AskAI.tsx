@@ -3,6 +3,7 @@ import Markdown from 'react-markdown'
 import { askStream, type LogLine } from '../api'
 import Message from '../components/Message'
 import { utc } from '../format'
+import { useProject } from '../project'
 
 const EXAMPLES = [
   'Why did checkout fail?',
@@ -17,6 +18,7 @@ function linkCitations(text: string): string {
 }
 
 export default function AskAI() {
+  const project = useProject()
   const [question, setQuestion] = useState('')
   const [answer, setAnswer] = useState('')
   const [evidence, setEvidence] = useState<LogLine[]>([])
@@ -47,7 +49,7 @@ export default function AskAI() {
     setWarnings([])
     setElapsed(0)
     try {
-      await askStream(q, (ev) => {
+      await askStream(project, q, (ev) => {
         if (ev.type === 'evidence') setEvidence(ev.evidence)
         else if (ev.type === 'token') setAnswer((a) => a + ev.text)
         else if (ev.type === 'final') {

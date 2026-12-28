@@ -1,4 +1,5 @@
 import hashlib
+import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
@@ -119,7 +120,8 @@ def test_deleting_a_user_ends_their_sessions(client, db):
     db.execute("DELETE FROM users")
     assert db.execute("SELECT count(*) FROM sessions").fetchone()[0] == 0
     assert client.get("/auth/session").json() == {
-        "email": None, "is_owner": False, "csrf_token": None, "needs_owner": True}
+        "email": None, "is_owner": False, "csrf_token": None, "projects": [],
+        "needs_owner": True}
 
 
 def test_wrong_passwords_have_to_wait(client, monkeypatch):
@@ -162,15 +164,22 @@ def test_address_header_counts_only_behind_our_proxy(client, monkeypatch):
     assert tries() == [401] * 6
 
 
-def test_an_accounts_file_from_the_previous_version_is_upgraded(tmp_path):
+@pytest.mark.parametrize("version", [1, 2])
+def test_an_accounts_file_from_an_earlier_version_is_upgraded(tmp_path, version):
     path = tmp_path / "old.db"
-    con = accounts.connect(path)
-    accounts.create_owner(con, EMAIL, GOOD)
-    con.execute("DROP TABLE sessions")
-    con.execute("PRAGMA user_version = 1")
+    con = sqlite3.connect(path)
+    con.executescript("".join(accounts.UPGRADES[:version]) + f"PRAGMA user_version = {version};")
+    con.execute("INSERT INTO users (user_id, email, password_hash, is_owner) VALUES "
+                "('u1', ?, ?, 1)", [EMAIL, accounts.hash_password(GOOD)])
+    con.commit()
     con.close()
+    with ThreadPoolExecutor(4) as pool:  # opened by several requests at once
+        for con in pool.map(lambda _: accounts.connect(path).close(), range(4)):
+            pass
     con = accounts.connect(path)
-    assert accounts.start_session(con, accounts.check_login(con, EMAIL, GOOD))
+    user = accounts.check_login(con, EMAIL, GOOD)
+    assert accounts.start_session(con, user)
+    assert accounts.projects_of(con, user) == [("default", "admin")]
     con.close()
 
 
@@ -179,9 +188,9 @@ def test_every_endpoint_needs_a_login(client, tmp_path, monkeypatch):
     monkeypatch.setenv("LOGSLEUTH_DB", str(tmp_path / "missing.duckdb"))
     found = [(method, path) for path, methods in app.openapi()["paths"].items()
              for method in methods]
-    assert {"/logs", "/ask", "/ask/stream", "/auth/logout"} <= {path for _, path in found}
+    assert {"/projects/{project}/logs", "/projects/{project}/ask", "/auth/logout"} <= {path for _, path in found}
     for method, path in found:
-        r = client.request(method, path.replace("{request_id}", "r-1"), json={"question": "Why?"})
+        r = client.request(method, path.replace("{request_id}", "r-1").replace("{project}", "default"), json={"question": "Why?"})
         assert (r.status_code == 401) == (path not in auth.OPEN), (method, path, r.status_code)
     for path in ("/docs", "/redoc", "/openapi.json"):
         assert client.get(path).status_code == 404
@@ -189,5 +198,5 @@ def test_every_endpoint_needs_a_login(client, tmp_path, monkeypatch):
 
 def test_asking_needs_the_csrf_header(client):
     login(client)
-    for path in ("/ask", "/ask/stream"):
+    for path in ("/projects/default/ask", "/projects/default/ask/stream"):
         assert client.post(path, json={"question": "Why did it fail?"}).status_code == 403

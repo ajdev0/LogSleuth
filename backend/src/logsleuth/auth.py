@@ -18,6 +18,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel
 
 from logsleuth import accounts
+from logsleuth.access import Action, can
 
 COOKIE = "logsleuth_session"
 CSRF_HEADER = "X-CSRF-Token"
@@ -129,9 +130,26 @@ def require_login(request: Request,
         require_session(request, session)
 
 
+def allowed(action: Action):
+    """For endpoints under /projects/{project}: gives the project's name if this is allowed."""
+    def check(project: str, session: Annotated[Session, Depends(require_session)]) -> str:
+        with closing(accounts.connect()) as con:
+            if can(con, session.user, action, project):
+                return project
+        # The same answer whether it exists or not, so names of other projects stay private.
+        raise HTTPException(status_code=404, detail="There is no such project, or you don't "
+                                                    "have access to it.")
+    return check
+
+
 class LoginIn(BaseModel):
     email: str
     password: str
+
+
+class ProjectOut(BaseModel):
+    name: str
+    role: str
 
 
 class SessionOut(BaseModel):
@@ -139,12 +157,15 @@ class SessionOut(BaseModel):
     email: str | None = None
     is_owner: bool = False
     csrf_token: str | None = None
+    projects: list[ProjectOut] = []
     needs_owner: bool = False  # nobody can sign in yet: `logsleuth create-owner` comes first
 
 
-def _describe(token: str, user: accounts.User) -> SessionOut:
+def _describe(con, token: str, user: accounts.User) -> SessionOut:
     return SessionOut(email=user.email, is_owner=user.is_owner,
-                      csrf_token=accounts.csrf_token(token))
+                      csrf_token=accounts.csrf_token(token),
+                      projects=[ProjectOut(name=name, role=role)
+                                for name, role in accounts.projects_of(con, user)])
 
 
 def _no_store(response: Response) -> None:
@@ -154,9 +175,9 @@ def _no_store(response: Response) -> None:
 @router.get("/session", response_model=SessionOut, dependencies=[Depends(_no_store)])
 def current_session(session: Annotated[Session | None, Depends(optional_session)]):
     """Who is signed in. Works without a login, so the page can decide what to show."""
-    if session:
-        return _describe(session.token, session.user)
     with closing(accounts.connect()) as con:
+        if session:
+            return _describe(con, session.token, session.user)
         return SessionOut(needs_owner=not accounts.has_owner(con))
 
 
@@ -175,6 +196,7 @@ def login(body: LoginIn, request: Request, response: Response):
         if old := request.cookies.get(COOKIE):
             accounts.end_session(con, old)
         token = accounts.start_session(con, user)
+        result = _describe(con, token, user)
     throttle.succeeded(address, body.email)
     response.set_cookie(
         COOKIE, token, max_age=accounts.SESSION_SECONDS, path="/",
@@ -182,7 +204,7 @@ def login(body: LoginIn, request: Request, response: Response):
         samesite="strict",  # other sites can't send it
         # HTTPS only, except on this computer, where nothing travels over a network.
         secure=request.url.hostname not in ("localhost", "127.0.0.1", "::1"))
-    return _describe(token, user)
+    return result
 
 
 @router.post("/logout", status_code=204)

@@ -29,6 +29,7 @@ LogSleuth is built for that constraint:
 | **Ask AI** | Picks the answer shape from the question (see below), with clickable citations |
 | **Privacy Report** | What was masked per run, plus log lines that look like prompt-injection attempts |
 | **Login** | The web UI and every API endpoint need a login. Passwords are stored as Argon2id hashes; sessions end after 12 hours unused |
+| **Projects and roles** | Each project has its own logs, issues and answers. Admins and members see only the projects they were added to, and the web UI has a project switcher |
 | **Web UI + CLI** | React UI and a `logsleuth` command share the same backend logic |
 
 ## Quick start (Docker)
@@ -81,14 +82,15 @@ CLI examples:
 ```bash
 uv run --env-file .env logsleuth ingest app.log --workers 2   # faster on big files (default 1)
 uv run --env-file .env logsleuth ingest app.log --replace     # load a file again (files already loaded are skipped)
-uv run --env-file .env logsleuth ingest app.log --project shop # keep logs apart; every command takes --project
+uv run logsleuth create-project shop                          # keep logs apart by project
+uv run --env-file .env logsleuth ingest app.log --project shop # every command about logs takes --project
 uv run logsleuth issues
 uv run logsleuth search timeout --level error
 uv run logsleuth trace r-1c80317f
 uv run --env-file .env logsleuth ask "Why did checkout fail?"
 ```
 
-**Updating from a version without projects:** run `logsleuth migrate` once (with Docker: `docker compose exec backend logsleuth migrate`). It makes a backup, then moves your logs into the project `default`. Until then LogSleuth stops and names this command. A database made before the privacy fixes of 28 December 2026 may still hold unmasked values, so load those logs again instead. The web UI shows the `default` project for now.
+**Updating from a version without projects:** run `logsleuth migrate` once (with Docker: `docker compose exec backend logsleuth migrate`). It makes a backup, then moves your logs into the project `default`. Until then LogSleuth stops and names this command. A database made before the privacy fixes of 28 December 2026 may still hold unmasked values, so load those logs again instead.
 
 ## How it works
 

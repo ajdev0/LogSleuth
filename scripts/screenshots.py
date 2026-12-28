@@ -37,6 +37,7 @@ def free_port() -> int:
 def create_owner(tmp: Path) -> None:
     with closing(accounts.connect(tmp / "accounts.db")) as con:
         accounts.create_owner(con, EMAIL, PASSWORD)
+        con.execute("INSERT INTO memberships SELECT user_id, 'shop', 'admin' FROM users")
 
 
 @contextmanager
@@ -48,8 +49,10 @@ def running(tmp: Path):
     python = [sys.executable]
     subprocess.run([*python, ROOT / "demo/generate_logs.py", "--incident", "bad_config",
                     "--noise", "0.1", "--out", tmp / "logs"], check=True, capture_output=True)
-    subprocess.run([*python, "-c", "from logsleuth.cli import app; app()", "ingest",
-                    tmp / "logs"], check=True, env=env, capture_output=True)
+    for command in (["ingest", tmp / "logs"], ["create-project", "shop"],
+                    ["ingest", tmp / "logs/platform.jsonl", "--project", "shop"]):
+        subprocess.run([*python, "-c", "from logsleuth.cli import app; app()", *command],
+                       check=True, env=env, capture_output=True)
     backend, frontend = free_port(), free_port()
     env["LOGSLEUTH_API"] = f"http://127.0.0.1:{backend}"  # read by vite.config.ts
     servers = [
@@ -99,6 +102,9 @@ def main() -> None:
         page.get_by_role("button", name="Sign in").click()
         page.get_by_text(re.compile("PAYMENT_API_KEY")).first.wait_for()
         shot("issues-signed-in")
+        page.get_by_label("Project").select_option("shop")
+        page.get_by_text("Stock sync lag").first.wait_for()
+        shot("project-switcher")
 
 
 if __name__ == "__main__":

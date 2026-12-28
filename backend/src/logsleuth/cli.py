@@ -4,7 +4,6 @@ A thin layer: all logic lives in parser, redactor and store, which the API
 uses too, so behavior is identical in the CLI and the web UI.
 """
 import hashlib
-import re
 import uuid
 from contextlib import closing
 from pathlib import Path
@@ -27,8 +26,15 @@ SKIP = {"pii_truth.jsonl"}  # the benchmark's answer key is not a log file
 
 
 def _project_name(name: str) -> str:
-    if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,39}", name):
-        raise typer.BadParameter("Use up to 40 lowercase letters, digits and dashes.")
+    """Refuse unknown projects, so a typo doesn't quietly start a new one."""
+    try:
+        with closing(accounts.connect()) as con:
+            projects = accounts.list_projects(con)
+    except accounts.AccountError as e:
+        raise typer.BadParameter(str(e)) from e
+    if name not in projects:
+        raise typer.BadParameter(f"There is no project with this name. Projects: "
+                                 f"{', '.join(projects)}. `logsleuth create-project` adds one.")
     return name
 
 
@@ -190,6 +196,18 @@ def create_owner():
         typer.echo(str(e), err=True)
         raise typer.Exit(1) from e
     typer.echo(f"Owner account created for {email}.")
+
+
+@app.command()
+def create_project(name: str):
+    """Create a project, to keep its logs apart. The owner becomes its admin."""
+    try:
+        with closing(accounts.connect()) as con:
+            accounts.create_project(con, name)
+    except accounts.AccountError as e:
+        typer.echo(str(e), err=True)
+        raise typer.Exit(1) from e
+    typer.echo(f'Project "{name}" created. Load logs with `logsleuth ingest --project {name}`.')
 
 
 @app.command("migrate")
