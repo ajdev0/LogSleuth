@@ -52,7 +52,7 @@ Log files ──► [ingest: parse + redact] ──► DuckDB ──► [retriev
 | Someone opens a project they weren't added to | `can()` decides every request from one table of rules, and unknown combinations are refused. A test calls every project endpoint as people without a role | `access.py`, `tests/test_access.py` |
 | Finding out which projects exist | A project without access and a missing one get the same "not found" | `auth.allowed` |
 | The owner reads projects unnoticed | The owner has no reading rights by default, only in the first project and in ones they create | `access.py` |
-| A bug lets another project's logs reach the AI or the Issues page | Each line carries the project stored in its own database row. If one doesn't match, the request stops before the model is called. A test in CI breaks the filters on purpose to prove it | `guard.check_scope`, `tests/test_isolation.py` |
+| A bug lets another project's logs reach the AI, a page or a command | Each line carries the project stored in its own database row. If one doesn't match, the request stops: nothing is shown and the model is never called. A test in CI breaks the filters on purpose to prove it | `guard.check_scope`, `tests/test_isolation.py` |
 | Logs of one project show up in another | Every storage function requires a project, and the database refuses lines without one. Issues are remembered per project. Tests compare each reading function with and without a second project | `store.py`, `issues.py`, `tests/test_projects.py` |
 | "Already ingested" tells one project what another loaded | Duplicate files are checked within the project only | `store.find_file` |
 | Migrating damages or loses logs | Runs only on request, copies the file first, checks the row counts, and changes everything or nothing | `migrate.py`, `tests/test_projects.py` |
@@ -91,7 +91,6 @@ Log files ──► [ingest: parse + redact] ──► DuckDB ──► [retriev
 - **Log times are not masked.** A 10- or 13-digit number starting with 1, right after a `time`, `ts` or `timestamp` key, is left as it is. A national ID logged under such a key would be too.
 - **Raw lines pass between processes with `--workers`.** They and the HMAC key travel through local pipes, never to disk or a command line.
 - **File fingerprints are plain SHA-256.** Someone with the database could confirm a guess of a file's entire content, which is realistic only for tiny files.
-- **The second project check covers issues, traces inside answers and AI evidence.** The log explorer and Privacy Report rely on the storage filter and its tests alone.
 - **Migration backups hold the same logs.** They stay next to the database until someone deletes them.
 - **Fixes don't reach data already stored.** After a redaction fix, load the files again: `--replace` for files LogSleuth recognizes, a new database for ones loaded before it kept fingerprints.
 

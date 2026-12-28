@@ -1,6 +1,6 @@
 """Guardrails around the model.
 
-check_scope   runs BEFORE the model: blocks evidence from another project (fails closed).
+check_scope   runs before logs are shown or sent to the model: blocks other projects' (fails closed).
 check_prompt  runs BEFORE the model: blocks raw sensitive data (fails closed).
 check_answer  runs AFTER the model: withholds, fixes or flags unsafe output.
 """
@@ -30,20 +30,25 @@ class PromptBlocked(Exception):
 
 
 class ScopeError(Exception):
-    """Evidence came from another project, or from an unknown one. This is a bug in LogSleuth."""
+    """Logs came from another project, or from an unknown one. This is a bug in LogSleuth."""
 
     def __init__(self) -> None:
         super().__init__("Stopped: some of the logs found don't belong to this project. "
                          "Nothing was shown or sent to the AI. Please report this problem.")
 
 
-def check_scope(project: str, lines: Iterable[tuple] = (), issues: Iterable = ()) -> None:
-    """Raise ScopeError unless every line, and every line counted in an issue, is the project's.
+def _project_of(row) -> str | None:
+    """The project stored with a line, or with an ingest run (a dict)."""
+    return row.get("project") if isinstance(row, dict) else getattr(row, "project", None)
+
+
+def check_scope(project: str, rows: Iterable = (), issues: Iterable = ()) -> None:
+    """Raise ScopeError unless every row, and every line counted in an issue, is the project's.
 
     The queries already filter by project. This doesn't trust them: it compares the project
     stored with each row. A row that lost its project on the way is refused too.
     """
-    if any(getattr(line, "project", None) != project for line in lines):
+    if any(_project_of(row) != project for row in rows):
         raise ScopeError
     for issue in issues:
         if issue.projects != {project}:

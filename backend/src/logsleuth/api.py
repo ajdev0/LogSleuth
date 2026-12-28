@@ -19,7 +19,7 @@ from pydantic import BaseModel, Field
 from logsleuth import auth, store
 from logsleuth.access import Action
 from logsleuth.ask import answer, prepare, stream_answer
-from logsleuth.guard import PromptBlocked, ScopeError
+from logsleuth.guard import PromptBlocked, ScopeError, check_scope
 from logsleuth.issues import current_issues
 
 logger = logging.getLogger("uvicorn.error")
@@ -75,6 +75,12 @@ class LogLine(BaseModel):
     message: str
 
 
+def _shown(project: str, rows: list[tuple]) -> list[LogLine]:
+    """The only way log lines leave the API: after checking that they are the project's."""
+    check_scope(project, rows)
+    return [LogLine(ts=r[0], service=r[1], level=r[2], message=r[3]) for r in rows]
+
+
 class Run(BaseModel):
     """Summary of one ingest run. Feeds the Privacy Report page."""
     run_id: str
@@ -96,14 +102,15 @@ def logs(project: Readable, con: Con, q: str | None = None, service: str | None 
          # Capped so one request can't pull millions of rows and freeze the server.
          limit: Annotated[int, Query(ge=1, le=500)] = 50):
     """Search stored (already redacted) logs, newest first."""
-    rows = store.search(con, project, q, service, level, limit)
-    return [LogLine(ts=r[0], service=r[1], level=r[2], message=r[3]) for r in rows]
+    return _shown(project, store.search(con, project, q, service, level, limit))
 
 
 @project_api.get("/runs", response_model=list[Run])
 def runs(project: Readable, con: Con, limit: Annotated[int, Query(ge=1, le=100)] = 20):
     """List recent ingest runs with counts of what was redacted."""
-    return store.list_runs(con, project, limit)
+    found = store.list_runs(con, project, limit)
+    check_scope(project, found)
+    return found
 
 class IssueOut(BaseModel):
     """One distinct problem, as shown in the Issues list."""
@@ -133,7 +140,7 @@ def trace(project: Readable, con: Con,
     rows = store.trace(con, project, request_id)
     if not rows:
         raise HTTPException(status_code=404, detail="No lines for this request ID")
-    return [LogLine(ts=r[0], service=r[1], level=r[2], message=r[3]) for r in rows]
+    return _shown(project, rows)
 
 class AskIn(BaseModel):
     """A question about the logs."""
@@ -162,16 +169,14 @@ def ask_question(project: Askable, body: AskIn, con: Con):
                             detail="The local model is unavailable. Is Ollama running?") from e
     return AskOut(
         answer=result.text,
-        evidence=[LogLine(ts=r[0], service=r[1], level=r[2], message=r[3])
-                  for r in result.lines],
+        evidence=_shown(project, result.lines),
         warnings=result.warnings,
     )
 
 @project_api.get("/flags", response_model=list[LogLine])
 def flags(project: Readable, con: Con):
     """Log lines that look like attempts to manipulate the AI (prompt injection)."""
-    return [LogLine(ts=r[0], service=r[1], level=r[2], message=r[3])
-            for r in store.injection_attempts(con, project)]
+    return _shown(project, store.injection_attempts(con, project))
 
 def _sse(event: dict) -> str:
     """One Server-Sent Event: a 'data:' line, then a blank line."""
@@ -187,8 +192,7 @@ def ask_stream(project: Askable, body: AskIn, con: Con):
         prepared = prepare(con, project, body.question)
     except PromptBlocked as e:
         raise HTTPException(status_code=422, detail=str(e)) from e
-    evidence = [LogLine(ts=r[0], service=r[1], level=r[2], message=r[3]).model_dump(mode="json")
-                for r in prepared.lines]
+    evidence = [line.model_dump(mode="json") for line in _shown(project, prepared.lines)]
 
     def events():
         yield _sse({"type": "evidence", "evidence": evidence})
