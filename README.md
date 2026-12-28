@@ -155,6 +155,8 @@ Grading checks for root-cause terms, valid citations, and that the planted promp
 
 ## Roadmap
 
+The step-by-step plan and progress are in [docs/ROADMAP.md](docs/ROADMAP.md). Longer-term ideas:
+
 - [ ] Persist embeddings in DuckDB and add **incident memory** ("has this happened before?")
 - [ ] Login and role-based access (redacted view for developers, audited un-mask for admins)
 - [ ] Tamper-evident audit log and retention policies
@@ -173,7 +175,7 @@ Python 3.12 · FastAPI · DuckDB · Drain3 · Ollama (`qwen3.5:4b`, `nomic-embed
 backend/
   src/logsleuth/   parser, redactor, store, issues, ask, guard, prompt, llm, embed, api, cli
   tests/           unit and API tests (no Ollama needed)
-  benchmarks/      PII redaction benchmark (CI quality gate)
+  benchmarks/      PII redaction and ingest speed benchmarks (CI quality gates)
   evals/           AI answer evals with planted incidents
 frontend/          React UI (Issues, Log explorer, Ask AI, Privacy Report)
 demo/              log generator with incidents, noise and planted PII
