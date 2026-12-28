@@ -21,6 +21,10 @@ Run: `cd backend && uv run --env-file .env python evals/answers.py` (needs Ollam
 | 2026-12-20 | qwen3.5:4b + nomic-embed-text | overview, JSON schema reply, code writes counts and times | **3/3 runs** | | | All 11 checks, incl. each problem citing its own lines; 30–35 s per answer |
 | 2026-12-21 | qwen3.5:4b + nomic-embed-text | baseline after the ask.py restructuring: incident + targeted, 1 run | 3/3, 3/3 | 3/3 | 3/3 | No regression. Known slips still there: db_timeout answer blames background cache noise; email answer lists checkout's 500s as its impact |
 | 2026-12-21 | qwen3.5:4b + nomic-embed-text | overview, errors ranked before warnings | **1/1 run** | | | Top 5 now all ERROR (SMS, maps, SMTP, index refresh, metrics); 40 s |
+| 2026-12-21 | qwen3.5:4b + nomic-embed-text | background labels + focused route, targeted questions, noise 0.3 | email 3/3 runs | TLS 3/3 runs | cleanup 3/3 runs | New checks: routed as expected, no off-topic issues. The email answer no longer lists checkout's 500s as its impact |
+| 2026-12-21 | qwen3.5:4b + nomic-embed-text | same code, incident questions, clean | 3/3 runs | 3/3 runs | 3/3 runs | No regression |
+| 2026-12-21 and 12-28 | qwen3.5:4b + nomic-embed-text | same code, incident questions, noise 0.3 | 4/4 runs | 3/3 runs | 3/3 runs | No background noise in the chain of events; 22–28 s on 12-28 |
+| 2026-12-28 | qwen3.5:4b + nomic-embed-text | same code, overview question, noise 0.1 | **3/3 runs** | | | No regression; 17–26 s. M1 8 GB, 36% memory free at start, 16% at end |
 
 ## Retrieval evals (`evals/retrieval.py`, bad_config + noise 0.3 + confusers, 22 issues)
 
