@@ -6,6 +6,10 @@ from collections.abc import Iterator
 
 import httpx
 
+# Hard cap on answer length, so a long answer can't run into the request timeout
+# (the user would wait minutes and get nothing). Ample for the concise formats.
+MAX_ANSWER_TOKENS = 700
+
 
 def _settings() -> tuple[str, str]:
     url = os.environ.get("LOGSLEUTH_OLLAMA_URL", "http://localhost:11434")
@@ -13,21 +17,25 @@ def _settings() -> tuple[str, str]:
     return url, model
 
 
-def _payload(model: str, messages: list[dict], think: bool, stream: bool) -> dict:
-    return {
+def _payload(model: str, messages: list[dict], think: bool, stream: bool,
+             schema: dict | None = None) -> dict:
+    extra = {"format": schema} if schema else {}  # Ollama makes the reply match this JSON schema
+    return {**extra,
         "model": model,
         "messages": messages,
         "stream": stream,
         "think": think,                     # off by default: much faster on small machines
-        "options": {"temperature": 0.2},    # low = more factual, less creative
+        "options": {"temperature": 0.2,     # low = more factual, less creative
+                    "num_predict": MAX_ANSWER_TOKENS},
     }
 
 
-def chat(messages: list[dict], think: bool = False, timeout: float = 180.0) -> str:
-    """Send messages, return the complete reply text."""
+def chat(messages: list[dict], think: bool = False, timeout: float = 180.0,
+         schema: dict | None = None) -> str:
+    """Send messages, return the complete reply text (JSON matching schema, if given)."""
     url, model = _settings()
     r = httpx.post(f"{url}/api/chat", timeout=timeout,
-                   json=_payload(model, messages, think, stream=False))
+                   json=_payload(model, messages, think, stream=False, schema=schema))
     r.raise_for_status()
     return r.json()["message"]["content"]
 

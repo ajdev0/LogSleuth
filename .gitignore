@@ -8,3 +8,4 @@ demo/logs/
 .cursor
 .clinerules
 .DS_Store
+backend/evals/results/

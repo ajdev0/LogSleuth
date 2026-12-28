@@ -26,7 +26,7 @@ LogSleuth is built for that constraint:
 | **PII redaction** | Keyed HMAC-SHA256 tokens: irreversible, but the same value always maps to the same token, so you can still trace one user across services |
 | **Issues** | Drain3 template mining turns thousands of lines into a few distinct problems with counts and first/last seen |
 | **Request tracing** | Follow one request ID across every service, with timing |
-| **Ask AI** | Root cause, chain of events, user impact and next step, streamed word by word, with clickable citations |
+| **Ask AI** | Incident questions ("Why did checkout fail?"): root cause, chain of events, user impact and next step, streamed word by word. Overview questions ("What are the most frequent errors?"): the top problems with counts and times written by code, and each cause from the model. All answers have clickable citations |
 | **Privacy Report** | What was masked per run, plus log lines that look like prompt-injection attempts |
 | **Web UI + CLI** | React UI and a `logsleuth` command share the same backend logic |
 
@@ -149,6 +149,8 @@ Grading checks for root-cause terms, valid citations, and that the planted promp
 - **Prompt-injection defenses reduce risk; they don't eliminate it.** The model gets no tools and can only write text, which limits the impact.
 - **The injection flags in the Privacy Report** use phrase matching and will miss reworded attacks.
 - **Issue clustering runs on demand,** which is fine for thousands of lines but not millions.
+- **Overview answers don't stream.** The model replies in JSON (a schema enforced by Ollama) so code can write the counts and times; half-finished JSON isn't readable, so the evidence shows first and the whole answer appears when it's done.
+- **Overview questions are recognized by phrases** ("most frequent", "top errors", "summary"…). Other wordings get the incident format.
 - **Single-user design.** No login yet, and a long AI request holds a database connection.
 
 ## Roadmap
@@ -158,7 +160,8 @@ Grading checks for root-cause terms, valid citations, and that the planted promp
 - [ ] Tamper-evident audit log and retention policies
 - [ ] Connectors: Kubernetes, Loki, Elasticsearch, OpenTelemetry
 - [ ] NER-based detection for names and addresses
-- [ ] LLM-as-judge evals and more incident scenarios
+- [ ] LLM-as-judge evals: a second model asks "does this answer claim a cause-and-effect link the evidence doesn't show?", which word lists can't fully catch
+- [ ] More incident scenarios
 
 ## Tech stack
 

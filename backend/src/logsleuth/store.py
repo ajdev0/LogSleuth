@@ -94,12 +94,17 @@ def list_runs(con, limit: int = 20) -> list[dict]:
     return [{"run_id": r[0], "started_at": r[1], "files": json.loads(r[2]),
              "lines": r[3], "pii_counts": json.loads(r[4])} for r in rows]
 
-def rows_for_issues(con, levels=("ERROR", "WARN", "FATAL")):
-    """Warning-and-above lines, oldest first, for issue clustering."""
-    # The f-string only inserts "?, ?, ?"; the values themselves are still parameters.
+def rows_for_issues(con, levels=("ERROR", "WARN", "FATAL"), request_ids: bool = False):
+    """Warning-and-above lines, oldest first, for issue clustering.
+
+    With request_ids, each row gets the request ID as a fifth value, so issues
+    that are really the same failing requests can be linked.
+    """
+    # The f-strings only insert column names and "?, ?, ?"; values are still parameters.
     placeholders = ", ".join("?" * len(levels))
+    extra = ", request_id" if request_ids else ""
     return con.execute(
-        f"SELECT ts, service, level, message FROM logs "
+        f"SELECT ts, service, level, message{extra} FROM logs "
         f"WHERE level IN ({placeholders}) ORDER BY ts", list(levels)).fetchall()
 
 def trace(con, request_id: str):

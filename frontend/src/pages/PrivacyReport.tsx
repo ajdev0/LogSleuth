@@ -5,6 +5,7 @@ import { utc, utcDateTime } from '../format'
 
 const LABELS: Record<string, string> = {
   email: 'Email address',
+  geo: 'Location (GPS)',
   ip: 'IP address',
   credit_card: 'Credit card',
   phone: 'Phone number',
