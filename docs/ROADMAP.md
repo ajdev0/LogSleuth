@@ -13,7 +13,7 @@ LogSleuth v2: from a working demo to a lightweight, self-hosted product. One pul
 **Goal:** fast ingest on one CPU core, without adding infrastructure.
 
 - [x] Perf benchmark (`backend/benchmarks/ingest.py`), baseline recorded, smaller run in CI with a time budget
-- [ ] Profile the ingest path; top 10 hotspots in the PR
+- [x] Profile the ingest path; top 10 hotspots in the PR (#4)
 - [ ] Fix the measured hotspots, one PR each where practical
 - [ ] Optional workers: `--workers N` (default 1), after single-core work is done
 - [ ] Issues at ingest time: persisted Drain state and an incrementally updated `issues` table
@@ -78,9 +78,28 @@ Upload:
 |---|---|---|---|---|
 | 2026-12-28 | Baseline | 284.5 s | 2,109 | M1, 8 GB, on battery, ~39% memory free, other apps open |
 
+### Where the time goes
+
+Measured 2026-12-28 on an M1 (8 GB, plugged in) with 50,000 benchmark lines, each stage timed alone. Full ingest: 15.5 s.
+
+| Stage | Time | Main cause |
+|---|---|---|
+| Insert | 9.3 s | `executemany` inserts row by row; sharing one transaction is 2.6× faster, so commits are likely most of the cost |
+| Redact | 4.7 s | Eight regex detectors over the full `raw` line; `ip` (1.1 s) and `phone` (0.8 s) cost most |
+| Parse | 1.1 s | Checking every JSON key against the secret-key list |
+
+What this says about the planned fixes:
+
+1. **Bulk insert first.** Passing whole columns per batch of 1,000 stored the same rows in 0.33 s, using only DuckDB. One transaction around today's insert: 3.6 s.
+2. **Then cheap prechecks for detectors.** With the insert fixed, 600k lines would take about 75 s (estimate from the 50k run), so redaction must get faster to reach 60 s.
+3. **Redacting `message` separately is not worth much:** 0.5 s of the 4.7 s.
+
+Insert speed didn't change as the table grew from 0 to 200k rows.
+
 ## Changelog
 
 | Date | PR | What changed | Key number |
 |---|---|---|---|
 | 2026-12-28 | #2 | PR template, roadmap, ingest benchmark | baseline: 600k lines in 284.5 s (2,109 lines/s) |
 | 2026-12-28 | #3 | Focused answers for background issues; issues labeled by when they started | targeted evals 9/9, no regression elsewhere |
+| 2026-12-28 | #4 | Profiled ingest; `--profile` option for the benchmark | insert is 60% of the time; a bulk insert prototype is about 28× faster |

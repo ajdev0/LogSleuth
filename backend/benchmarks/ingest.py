@@ -12,12 +12,15 @@ Exits with code 1 on a failed check, or when ingest takes longer than --max-seco
 Usage:
   uv run --with faker==40.83.0 python benchmarks/ingest.py                  # 600k lines
   uv run --with faker==40.83.0 python benchmarks/ingest.py --lines 50000 --max-seconds 120
+  uv run --with faker==40.83.0 python benchmarks/ingest.py --lines 50000 --profile
 """
 import argparse
+import cProfile
 import hashlib
 import json
 import os
 import platform
+import pstats
 import subprocess
 import sys
 import tempfile
@@ -53,6 +56,8 @@ def main() -> int:
     p = argparse.ArgumentParser(description="Ingest speed benchmark")
     p.add_argument("--lines", type=int, default=600_000)
     p.add_argument("--max-seconds", type=float, help="time budget: exit 1 if ingest is slower")
+    p.add_argument("--profile", action="store_true",
+                   help="also list the 10 slowest functions (the profiler slows ingest down)")
     args = p.parse_args()
 
     with tempfile.TemporaryDirectory(prefix="logsleuth-bench-") as tmp:
@@ -68,7 +73,11 @@ def main() -> int:
         os.environ["LOGSLEUTH_DB"] = str(folder / "bench.duckdb")
 
         wall, cpu = time.perf_counter(), time.process_time()
-        cli.ingest([log])
+        if args.profile:
+            profiler = cProfile.Profile()
+            profiler.runcall(cli.ingest, [log])
+        else:
+            cli.ingest([log])
         wall, cpu = time.perf_counter() - wall, time.process_time() - cpu
 
         con = store.connect()
@@ -83,6 +92,10 @@ def main() -> int:
         print(f"Speed     {args.lines / wall:,.0f} lines/s")
         print(f"Checks    {stored:,} lines stored, {checked:,} planted values checked, "
               f"leaked types: {', '.join(leaks) or 'none'}")
+
+    if args.profile:
+        print("\nTop 10 by own time (profiled, so don't compare the speed above with other runs):")
+        pstats.Stats(profiler).strip_dirs().sort_stats("tottime").print_stats(10)
 
     failures = []
     if stored != args.lines:
