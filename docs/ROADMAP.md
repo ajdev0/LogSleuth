@@ -15,6 +15,8 @@ LogSleuth v2: from a working demo to a lightweight, self-hosted product. One pul
 - [x] Perf benchmark (`backend/benchmarks/ingest.py`), baseline recorded, smaller run in CI with a time budget
 - [x] Profile the ingest path; top 10 hotspots in the PR (#4)
 - [ ] Fix the measured hotspots, one PR each where practical
+  - [x] Bulk insert (#5)
+  - [ ] Cheaper detector prechecks
 - [ ] Optional workers: `--workers N` (default 1), after single-core work is done
 - [ ] Issues at ingest time: persisted Drain state and an incrementally updated `issues` table
 - [ ] Ingest dedupe by SHA-256, plus `--replace`
@@ -76,11 +78,13 @@ Upload:
 
 | Date | Change | Time | Lines/s | Machine |
 |---|---|---|---|---|
-| 2026-12-28 | Baseline | 284.5 s | 2,109 | M1, 8 GB, on battery, ~39% memory free, other apps open |
+| 2026-12-28 | First baseline, on battery: not comparable with the rows below | 284.5 s | 2,109 | M1, 8 GB, ~39% memory free, other apps open |
+| 2026-12-28 | Baseline, rerun plugged in | 186.9 s | 3,210 | M1, 8 GB, 61% memory free |
+| 2026-12-28 | Bulk insert (#5) | 79.2 s | 7,580 | M1, 8 GB, 58% memory free |
 
 ### Where the time goes
 
-Measured 2026-12-28 on an M1 (8 GB, plugged in) with 50,000 benchmark lines, each stage timed alone. Full ingest: 15.5 s.
+Measured 2026-12-28, before the bulk insert, on an M1 (8 GB, plugged in) with 50,000 benchmark lines, each stage timed alone. Full ingest: 15.5 s.
 
 | Stage | Time | Main cause |
 |---|---|---|
@@ -103,3 +107,4 @@ Insert speed didn't change as the table grew from 0 to 200k rows.
 | 2026-12-28 | #2 | PR template, roadmap, ingest benchmark | baseline: 600k lines in 284.5 s (2,109 lines/s) |
 | 2026-12-28 | #3 | Focused answers for background issues; issues labeled by when they started | targeted evals 9/9, no regression elsewhere |
 | 2026-12-28 | #4 | Profiled ingest; `--profile` option for the benchmark | insert is 60% of the time; a bulk insert prototype is about 28× faster |
+| 2026-12-28 | #5 | Bulk insert: whole columns per batch | ingest 186.9 s → 79.2 s |
