@@ -21,6 +21,13 @@ LogSleuth v2: from a working demo to a lightweight, self-hosted product. One pul
 - [ ] Issues at ingest time: persisted Drain state and an incrementally updated `issues` table
 - [ ] Ingest dedupe by SHA-256, plus `--replace`
 
+Bugs found along the way:
+
+- [x] One bad line (broken Unicode, impossible time, huge number, extreme nesting) stopped the whole ingest (#7)
+- [ ] The Privacy Report counts only values found in `message`, not those only in `raw`
+- [ ] The `time` field in raw Pino lines is masked as a phone number
+- [ ] Cut-off JSON lines are kept as plain text, so their secret fields are not dropped
+
 **Done when:** the 600k-line benchmark ingests in under 60 seconds with 1 worker, the PII benchmark is unchanged, all evals still pass, and the perf benchmark runs in CI.
 
 ## Phase 2 · Upload in the dashboard + access control

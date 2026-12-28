@@ -1,4 +1,7 @@
-from logsleuth.parser import parse_line
+import pytest
+
+from logsleuth import store
+from logsleuth.parser import UNREADABLE, parse_line
 
 
 def test_json_line():
@@ -53,3 +56,37 @@ def test_secret_headers_are_dropped_before_anything_else():
 def test_docker_prefixed_plain_text_keeps_time():
     r = parse_line("2026-12-20T10:15:30.000000001Z Server listening on port 3000", "app.log")
     assert r.ts is not None and r.message == "Server listening on port 3000"
+
+
+GOOD = '{"level":30,"msg":"still here"}'
+
+
+@pytest.mark.parametrize("line", [
+    r'{"msg":"cut off \ud83d"}',
+    r'{"service":"\uD800","msg":"x"}',
+    r'{"request_id":{"a":"\udfff"},"msg":"x"}',
+    '{"time":1e300,"msg":"x"}',
+    '{"time":-1e18,"msg":"x"}',
+    '{"time":NaN,"msg":"x"}',
+    '{"time":Infinity,"msg":"x"}',
+    '{"time":99999999999999999999,"msg":"x"}',
+    "2026-12-01T00:00:00+01:02:03.5 INFO api x",
+    '{"id":' + "9" * 5000 + "}",
+    '{"a":' * 100_000 + "1" + "}" * 100_000,
+    '{"a":' + "[" * 100_000 + "]" * 100_000 + "}",
+], ids=lambda line: line[:24])
+def test_one_bad_line_does_not_stop_the_ingest(line):
+    con = store.connect(":memory:")
+    records = [parse_line(text, "app.log") for text in (GOOD, line, GOOD)]
+    assert store.insert_records(con, records, "run1") == 3
+
+
+def test_broken_character_is_replaced_and_real_emoji_kept():
+    r = parse_line(r'{"msg":"cut \ud83d and whole \ud83d\ude00"}', "app.log")
+    assert r.message == "cut ? and whole \N{GRINNING FACE}"
+
+
+@pytest.mark.parametrize("filler", ["9" * 5000, "[" * 100_000 + "]" * 100_000])
+def test_unreadable_json_never_stores_its_content(filler):
+    r = parse_line('{"password":"hunter2","x":' + filler + "}", "app.log")
+    assert r.message == r.raw == UNREADABLE
