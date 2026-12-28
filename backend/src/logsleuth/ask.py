@@ -131,7 +131,7 @@ def relevant_issues(question: str, issues: list[Issue], k: int) -> list[Issue]:
     candidates = [i for i in issues if not looks_like_injection(i.template)]
     return [issue for issue, _ in similarities(question, candidates)[:k]]
 
-def _overview(con) -> list[Issue]:
+def _overview(con, project: str) -> list[Issue]:
     """The most frequent distinct problems, counted and sorted in code.
 
     Counting and sorting are facts, so code does them; the model only explains.
@@ -139,7 +139,7 @@ def _overview(con) -> list[Issue]:
     come first by count, as the question asks about errors; warnings fill any
     remaining slots, still labeled WARN.
     """
-    issues = current_issues(con)
+    issues = current_issues(con, project)
     merged = merge_shared_requests(issues)
     ranked = sorted(merged, key=lambda i: (i.level in ERROR_LEVELS, i.count), reverse=True)
     return ranked[:OVERVIEW_TOP]
@@ -163,7 +163,7 @@ def choose_kind(question: str, best: Issue | None) -> str:
 LINKED_REQUESTS = 3  # request IDs followed to find lines that share them
 
 
-def linked_rows(con, issue: Issue) -> list[tuple]:
+def linked_rows(con, project: str, issue: Issue) -> list[tuple]:
     """Lines from other services that share request IDs with this issue.
 
     These are the only links the logs themselves prove, so they're the only
@@ -171,11 +171,11 @@ def linked_rows(con, issue: Issue) -> list[tuple]:
     """
     rows = []
     for rid in sorted(issue.request_ids)[:LINKED_REQUESTS]:
-        rows += [r for r in store.trace(con, rid) if r[1] not in issue.services]
+        rows += [r for r in store.trace(con, project, rid) if r[1] not in issue.services]
     return rows
 
 
-def gather_context(con, question: str):
+def gather_context(con, project: str, question: str):
     """Pick the answer format, then the issues and example lines (in time order) for it.
 
     Returns (kind, suspects, related, lines, onset). Overview questions get the top
@@ -185,9 +185,9 @@ def gather_context(con, question: str):
     """
     onset, extra = None, []
     if question_kind(question) == "overview":
-        kind, suspects, related = "overview", _overview(con), []
+        kind, suspects, related = "overview", _overview(con, project), []
     else:
-        issues = current_issues(con)
+        issues = current_issues(con, project)
         onset = incident_onset(issues)
         for issue in issues:
             issue.phase = phase(issue, onset)
@@ -198,7 +198,7 @@ def gather_context(con, question: str):
         kind = choose_kind(question, candidates[0] if candidates else None)
         if kind == "focused":
             suspects, related = candidates[:1], []
-            extra = linked_rows(con, suspects[0])
+            extra = linked_rows(con, project, suspects[0])
         else:
             suspects = rank_issues(issues)[:SUSPECTS]
             taken = {id(i) for i in suspects}
@@ -213,9 +213,9 @@ def gather_context(con, question: str):
     lines.sort(key=lambda r: r[0] or OLDEST)
     return kind, suspects, related, lines, onset
 
-def prepare(con, question: str) -> Prepared:
+def prepare(con, project: str, question: str) -> Prepared:
     """Gather evidence and build a checked prompt. Raises PromptBlocked if unsafe."""
-    kind, suspects, related, lines, onset = gather_context(con, question)
+    kind, suspects, related, lines, onset = gather_context(con, project, question)
     messages = build_messages(question, suspects, related, lines, onset, kind)
     check_prompt("\n".join(m["content"] for m in messages))  # before: fails closed
     return Prepared(kind, messages, lines, suspects if kind != "incident" else [], onset)
@@ -309,9 +309,9 @@ def _complete(p: Prepared) -> Answer:
                   kind=p.kind, model_text=model_text)
 
 
-def answer(con, question: str) -> Answer:
+def answer(con, project: str, question: str) -> Answer:
     """Complete answer in one go (used by the CLI and evals)."""
-    return _complete(prepare(con, question))
+    return _complete(prepare(con, project, question))
 
 
 def stream_answer(p: Prepared) -> Iterator[dict]:

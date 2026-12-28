@@ -4,6 +4,7 @@ A thin layer: all logic lives in parser, redactor and store, which the API
 uses too, so behavior is identical in the CLI and the web UI.
 """
 import hashlib
+import re
 import uuid
 from contextlib import closing
 from pathlib import Path
@@ -11,7 +12,7 @@ from typing import Annotated
 
 import typer
 
-from logsleuth import accounts, store
+from logsleuth import accounts, migrate, store
 from logsleuth.ask import answer
 from logsleuth.guard import PromptBlocked
 from logsleuth.issues import current_issues
@@ -23,6 +24,24 @@ from logsleuth.redactor import Redactor
 app = typer.Typer(help="LogSleuth: privacy-first log investigation.")
 LOG_SUFFIXES = {".log", ".jsonl", ".json", ".txt"}
 SKIP = {"pii_truth.jsonl"}  # the benchmark's answer key is not a log file
+
+
+def _project_name(name: str) -> str:
+    if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,39}", name):
+        raise typer.BadParameter("Use up to 40 lowercase letters, digits and dashes.")
+    return name
+
+
+Project = Annotated[str, typer.Option("--project", callback=_project_name,
+                                      help="The project the logs belong to.")]
+
+
+def _open(read_only: bool = False):
+    try:
+        return store.connect(read_only=read_only)
+    except store.NeedsMigration as e:
+        typer.echo(str(e), err=True)
+        raise typer.Exit(1) from e
 
 
 def _files(paths: list[Path]):
@@ -40,29 +59,31 @@ def _sha256(path: Path) -> str:
         return hashlib.file_digest(f, "sha256").hexdigest()
 
 
-def _ingest_file(con, pipeline: Pipeline, path: Path, run_id: str, replace: bool) -> int | None:
+def _ingest_file(con, project: str, pipeline: Pipeline, path: Path, run_id: str,
+                 replace: bool) -> int | None:
     """Store one file, or nothing at all if it fails. Returns its line count, None if skipped."""
     sha256 = _sha256(path)
-    before = store.find_file(con, sha256)
+    before = store.find_file(con, project, sha256)
     if before and (not replace or before["run_id"] == run_id):
         typer.echo(f"{path.name}: skipped, the same content was already ingested as "
                    f"{before['name']} on {before['ingested_at']:%Y-%m-%d %H:%M}. "
                    "Use --replace to ingest it again.")
         return None
-    if not before and store.has_file_named(con, path.name):
+    if not before and store.has_file_named(con, project, path.name):
         typer.echo(f"{path.name}: note: a file with this name but other content was ingested "
                    "before. If this is the same log with new lines, its old lines are now "
                    "stored twice.")
     with store.transaction(con):
-        if before and not store.delete_file(con, sha256):
+        if before and not store.delete_file(con, project, sha256):
             typer.echo(f"{path.name}: not replaced, because another file with the same name was "
                        "ingested together with it and their lines can't be told apart.")
             return None
         # Lazy pipeline: parse -> redact -> insert, a batch at a time.
         # Raw data never reaches the database, and memory stays flat.
-        n = store.insert_records(con, pipeline.run(read_lines(path), path.name), run_id)
+        n = store.insert_records(con, project, pipeline.run(read_lines(path), path.name),
+                                 run_id)
         if n:  # empty files all have the same content, so don't remember them
-            store.record_file(con, sha256, path.name, run_id, n)
+            store.record_file(con, project, sha256, path.name, run_id, n)
     typer.echo(f"{path.name}: {n} lines{' (replaced)' if before else ''}")
     return n
 
@@ -73,17 +94,18 @@ def ingest(paths: list[Path],
                min=1, help="Processes that parse and redact. More is faster on big files.")] = 1,
            replace: Annotated[bool, typer.Option(
                "--replace", help="Ingest files again that were already ingested, "
-                                 "replacing their lines.")] = False):
+                                 "replacing their lines.")] = False,
+           project: Project = store.DEFAULT_PROJECT):
     """Parse, redact and store log files or folders. Files already ingested are skipped."""
     # Load the key first: if it's missing we stop before reading any data.
     redactor = Redactor.from_env()
-    con = store.connect()
+    con = _open()
     run_id = uuid.uuid4().hex[:12]
     done, total, counts = [], 0, {}
     try:
         with Pipeline(redactor, workers) as pipeline:
             for f in _files(paths):
-                n = _ingest_file(con, pipeline, f, run_id, replace)
+                n = _ingest_file(con, project, pipeline, f, run_id, replace)
                 if n is not None:
                     done.append(f.name)
                     total += n
@@ -91,7 +113,7 @@ def ingest(paths: list[Path],
     finally:
         # Also when a later file fails: the files before it are stored and need their run.
         if done:
-            store.record_run(con, run_id, done, total, counts)
+            store.record_run(con, project, run_id, done, total, counts)
         con.close()
     if done:
         typer.echo(f"Run {run_id}: {total} lines stored. PII masked: {counts}")
@@ -101,27 +123,28 @@ def ingest(paths: list[Path],
 
 @app.command()
 def search(text: Annotated[str | None, typer.Argument()] = None,
-           service: str | None = None, level: str | None = None, limit: int = 20):
+           service: str | None = None, level: str | None = None, limit: int = 20,
+           project: Project = store.DEFAULT_PROJECT):
     """Search stored logs."""
-    con = store.connect(read_only=True)
-    for ts, svc, lvl, msg in store.search(con, text, service, level, limit):
+    con = _open(read_only=True)
+    for ts, svc, lvl, msg in store.search(con, project, text, service, level, limit):
         when = f"{ts:%H:%M:%S}" if ts else "--:--:--"
         typer.echo(f"{when} {svc or '?':<13} {lvl or '?':<5} {msg}")
 
 @app.command()
-def issues(limit: int = 10):
+def issues(limit: int = 10, project: Project = store.DEFAULT_PROJECT):
     """Show distinct problems, biggest first."""
-    con = store.connect(read_only=True)
-    for i in current_issues(con)[:limit]:
+    con = _open(read_only=True)
+    for i in current_issues(con, project)[:limit]:
         last = f"{i.last_seen:%H:%M:%S}" if i.last_seen else "--:--:--"
         typer.echo(f"{i.count:>6}  {i.level:<5} last {last}  "
                    f"[{', '.join(sorted(i.services))}]  {i.template}")
 
 @app.command()
-def trace(request_id: str):
+def trace(request_id: str, project: Project = store.DEFAULT_PROJECT):
     """Show one request's journey across services, with timing."""
-    con = store.connect(read_only=True)
-    rows = store.trace(con, request_id)
+    con = _open(read_only=True)
+    rows = store.trace(con, project, request_id)
     if not rows:
         typer.echo(f"No lines found for {request_id}")
         raise typer.Exit(1)
@@ -132,11 +155,11 @@ def trace(request_id: str):
         typer.echo(f"{offset:>8}  {svc or '?':<13} {lvl or '?':<5} {msg}")
                 
 @app.command()
-def ask(question: str):
+def ask(question: str, project: Project = store.DEFAULT_PROJECT):
     """Ask a question about your logs, answered by a local LLM."""
-    con = store.connect(read_only=True)
+    con = _open(read_only=True)
     try:
-        result = answer(con, question)
+        result = answer(con, project, question)
     except PromptBlocked as e:
         typer.echo(str(e))
         raise typer.Exit(2)
@@ -167,3 +190,19 @@ def create_owner():
         typer.echo(str(e), err=True)
         raise typer.Exit(1) from e
     typer.echo(f"Owner account created for {email}.")
+
+
+@app.command("migrate")
+def migrate_command():
+    """Move a database made before projects existed into the project "default"."""
+    try:
+        result = migrate.migrate()
+    except migrate.MigrationError as e:
+        typer.echo(str(e), err=True)
+        raise typer.Exit(1) from e
+    if result is None:
+        typer.echo("Nothing to do: this database already has projects.")
+        return
+    typer.echo(f"{result.lines} lines are now in the project \"{store.DEFAULT_PROJECT}\".")
+    typer.echo(f"Backup: {result.backup}\nIt holds the same logs, so delete it once everything "
+               "looks right.")

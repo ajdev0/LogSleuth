@@ -82,20 +82,26 @@ def build_issues(rows: Iterable[tuple]) -> list[Issue]:
 
 
 _lock = threading.Lock()  # the API answers requests in several threads
-_remembered: tuple[tuple, list[Issue]] | None = None  # (data version, issues)
+# (database, project) -> (data version, issues). Never shared between projects.
+_remembered: dict[tuple[str, str], tuple[tuple, list[Issue]]] = {}
+MAX_REMEMBERED = 20  # projects, so memory stays bounded
 
 
-def current_issues(con) -> list[Issue]:
-    """All issues in the database, grouped once and reused until the logs change."""
-    global _remembered
+def current_issues(con, project: str) -> list[Issue]:
+    """All issues in one project, grouped once and reused until the logs change."""
     with _lock:  # two requests at once: the second waits instead of grouping again
         # Read before the rows: if logs arrive in between, the next call groups again.
-        version = store.data_version(con)
-        if version and _remembered and _remembered[0] == version:
-            issues = _remembered[1]
+        version = store.data_version(con, project)
+        key = (version[0], project) if version else None
+        if key and key in _remembered and _remembered[key][0] == version:
+            issues = _remembered[key][1]
         else:
-            issues = build_issues(store.rows_for_issues(con, request_ids=True))
-            _remembered = (version, issues) if version else None
+            issues = build_issues(store.rows_for_issues(con, project, request_ids=True))
+            if key:
+                _remembered.pop(key, None)  # so the newest is always last
+                _remembered[key] = (version, issues)
+                if len(_remembered) > MAX_REMEMBERED:
+                    del _remembered[next(iter(_remembered))]
     # Copies: callers set phase and also_seen_in, which must not reach the next question.
     return [replace(i, also_seen_in=[]) for i in issues]
 

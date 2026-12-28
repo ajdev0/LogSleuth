@@ -101,9 +101,9 @@ def test_overview_ranks_errors_before_more_frequent_warnings(monkeypatch):
     con = store.connect(":memory:")
     for level, msg, n in (("WARN", "Job took too long", 9), ("ERROR", "SMTP timeout", 3)):
         for k in range(n):
-            con.execute("INSERT INTO logs VALUES (now(), 'svc', ?, ?, ?, '', 'x', 'r')",
+            con.execute("INSERT INTO logs VALUES (now(), 'svc', ?, ?, ?, '', 'x', 'r', 'default')",
                         [level, f"r-{msg[:3]}{k}", msg])
-    suspects = ask.gather_context(con, "What are the most frequent errors?")[1]
+    suspects = ask.gather_context(con, "default", "What are the most frequent errors?")[1]
     assert [(i.level, i.count) for i in suspects] == [("ERROR", 3), ("WARN", 9)]
 
 
@@ -112,13 +112,13 @@ def test_overview_evidence_is_counted_and_merged_in_code(monkeypatch):
     con = store.connect(":memory:")
     for n in range(5):
         for service, msg in (("auth", "SMS gateway returned 503"), ("gateway", "POST /verify 503")):
-            con.execute("INSERT INTO logs VALUES (now(), ?, 'ERROR', ?, ?, '', 'x', 'r')",
+            con.execute("INSERT INTO logs VALUES (now(), ?, 'ERROR', ?, ?, '', 'x', 'r', 'default')",
                         [service, f"r-{n}", msg])
     for n in range(2):
-        con.execute("INSERT INTO logs VALUES (now(), 'maps', 'ERROR', ?, 'Quota exceeded', '', 'x', 'r')",
+        con.execute("INSERT INTO logs VALUES (now(), 'maps', 'ERROR', ?, 'Quota exceeded', '', 'x', 'r', 'default')",
                     [f"r-m{n}"])
     monkeypatch.setattr(ask.embed, "embed", lambda texts: pytest.fail("overview needs no search"))
-    kind, suspects, related, lines, onset = ask.gather_context(con, "What are the most frequent errors?")
+    kind, suspects, related, lines, onset = ask.gather_context(con, "default", "What are the most frequent errors?")
     assert [(i.template, i.count) for i in suspects] == [("SMS gateway returned 503", 5),
                                                          ("Quota exceeded", 2)]
     assert kind == "overview" and related == [] and onset is None
@@ -229,7 +229,7 @@ def _incident_db():
         rows += [(ts, "checkout-api", "ERROR", rid, "DB timeout after 5000ms on orders.insert"),
                  (ts, "gateway", "ERROR", rid, f"POST /api/checkout 500 req={rid}")]
     for r in rows:
-        con.execute("INSERT INTO logs VALUES (?, ?, ?, ?, ?, '', 'x', 'r')", list(r))
+        con.execute("INSERT INTO logs VALUES (?, ?, ?, ?, ?, '', 'x', 'r', 'default')", list(r))
     return con
 
 
@@ -241,7 +241,7 @@ def _embed_by_word(word):
 def test_focused_evidence_never_shows_the_incident(monkeypatch):
     from logsleuth import ask
     monkeypatch.setattr(ask.embed, "embed", _embed_by_word("smtp"))
-    p = ask.prepare(_incident_db(), "Why is SMTP timing out?")
+    p = ask.prepare(_incident_db(), "default", "Why is SMTP timing out?")
     assert p.kind == "focused"
     assert {row[1] for row in p.lines} == {"notifications"}
     prompt = " ".join(m["content"] for m in p.messages)
@@ -255,15 +255,15 @@ def test_focused_evidence_includes_lines_from_the_same_requests(monkeypatch):
     t = datetime(2026, 12, 1, 14, 30, tzinfo=UTC)
     for k in range(5):  # background warning whose requests also failed at the gateway
         ts = t + timedelta(seconds=k)
-        con.execute("INSERT INTO logs VALUES (?, 'cache', 'WARN', ?, 'Cache miss storm', '', 'x', 'r')",
+        con.execute("INSERT INTO logs VALUES (?, 'cache', 'WARN', ?, 'Cache miss storm', '', 'x', 'r', 'default')",
                     [ts, f"r-c{k}"])
-        con.execute("INSERT INTO logs VALUES (?, 'gateway', 'INFO', ?, 'GET /api/x 200', '', 'x', 'r')",
+        con.execute("INSERT INTO logs VALUES (?, 'gateway', 'INFO', ?, 'GET /api/x 200', '', 'x', 'r', 'default')",
                     [ts, f"r-c{k}"])
     for k in range(20):
-        con.execute("INSERT INTO logs VALUES (?, 'api', 'ERROR', ?, 'DB timeout', '', 'x', 'r')",
+        con.execute("INSERT INTO logs VALUES (?, 'api', 'ERROR', ?, 'DB timeout', '', 'x', 'r', 'default')",
                     [t + timedelta(minutes=10, seconds=k), f"r-d{k}"])
     monkeypatch.setattr(ask.embed, "embed", _embed_by_word("cache"))
-    p = ask.prepare(con, "Why the cache misses?")
+    p = ask.prepare(con, "default", "Why the cache misses?")
     assert p.kind == "focused"
     assert any(row[1] == "gateway" for row in p.lines)  # linked by request ID
     assert not any(row[1] == "api" for row in p.lines)  # the unlinked incident stays out
@@ -272,7 +272,7 @@ def test_focused_evidence_includes_lines_from_the_same_requests(monkeypatch):
 def test_incident_questions_keep_the_incident_format(monkeypatch):
     from logsleuth import ask
     monkeypatch.setattr(ask.embed, "embed", _embed_by_word("checkout"))
-    p = ask.prepare(_incident_db(), "Why did checkout fail?")
+    p = ask.prepare(_incident_db(), "default", "Why did checkout fail?")
     assert p.kind == "incident"
     assert "INCIDENT SUSPECTS" in p.messages[1]["content"]
 

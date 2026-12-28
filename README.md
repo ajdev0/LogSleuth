@@ -81,11 +81,14 @@ CLI examples:
 ```bash
 uv run --env-file .env logsleuth ingest app.log --workers 2   # faster on big files (default 1)
 uv run --env-file .env logsleuth ingest app.log --replace     # load a file again (files already loaded are skipped)
+uv run --env-file .env logsleuth ingest app.log --project shop # keep logs apart; every command takes --project
 uv run logsleuth issues
 uv run logsleuth search timeout --level error
 uv run logsleuth trace r-1c80317f
 uv run --env-file .env logsleuth ask "Why did checkout fail?"
 ```
+
+**Updating from a version without projects:** run `logsleuth migrate` once (with Docker: `docker compose exec backend logsleuth migrate`). It makes a backup, then moves your logs into the project `default`. Until then LogSleuth stops and names this command. A database made before the privacy fixes of 28 December 2026 may still hold unmasked values, so load those logs again instead. The web UI shows the `default` project for now.
 
 ## How it works
 

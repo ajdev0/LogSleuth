@@ -53,5 +53,5 @@ def test_workers_option(tmp_path, monkeypatch):
     con = store.connect(str(tmp_path / "t.duckdb"))
     assert con.execute("SELECT source, count(*) FROM logs GROUP BY 1 ORDER BY 1").fetchall() == [
         ("a.log", 1500), ("b.log", 1500)]
-    assert store.list_runs(con)[0]["pii_counts"] == {"email": 3000, "ip": 3000}
+    assert store.list_runs(con, "default")[0]["pii_counts"] == {"email": 3000, "ip": 3000}
     assert CliRunner().invoke(app, ["ingest", str(tmp_path), "--workers", "0"]).exit_code == 2
