@@ -49,6 +49,9 @@ Log files ──► [ingest: parse + redact] ──► DuckDB ──► [retriev
 | Another website acts in the user's name (CSRF) | The cookie is `SameSite=Strict`, and changes need a header tied to the session. Login accepts only JSON, which other sites can't send | `auth.py` |
 | Password guessing | After 5 wrong tries for an account from one address, waits grow from 30 seconds to 15 minutes; 20 tries per address across accounts | `auth.Throttle` |
 | Finding out who has an account | Unknown emails and wrong passwords get the same answer after the same slow check | `accounts.check_login` |
+| Someone opens a project they weren't added to | `can()` decides every request from one table of rules, and unknown combinations are refused. A test calls every project endpoint as people without a role | `access.py`, `tests/test_access.py` |
+| Finding out which projects exist | A project without access and a missing one get the same "not found" | `auth.allowed` |
+| The owner reads projects unnoticed | The owner has no reading rights by default, only in the first project and in ones they create | `access.py` |
 | Logs of one project show up in another | Every storage function requires a project, and the database refuses lines without one. Issues are remembered per project. Tests compare each reading function with and without a second project | `store.py`, `issues.py`, `tests/test_projects.py` |
 | "Already ingested" tells one project what another loaded | Duplicate files are checked within the project only | `store.find_file` |
 | Migrating damages or loses logs | Runs only on request, copies the file first, checks the row counts, and changes everything or nothing | `migrate.py`, `tests/test_projects.py` |
@@ -70,7 +73,6 @@ Log files ──► [ingest: parse + redact] ──► DuckDB ──► [retriev
 ## Out of scope (v1)
 
 - **People who can use the terminal or open the database files.** The commands don't ask for a login, because whoever can run them can already read the files.
-- **Separating several users.** Logs are stored per project, but there is only one account so far and no roles yet.
 - **Encryption at rest.** The database file is not encrypted; rely on disk encryption.
 - **Un-masking.** Original values are never stored, so they can't be recovered — by design.
 - **Personal data the detectors don't recognize** (names in free text, unusual ID formats, non-English formats).

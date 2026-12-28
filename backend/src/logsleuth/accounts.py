@@ -25,10 +25,9 @@ from argon2.exceptions import InvalidHashError, VerificationError
 MIN_PASSWORD, MAX_PASSWORD = 15, 128
 SESSION_SECONDS = 7 * 24 * 3600  # a login lasts at most this long
 IDLE_SECONDS = 12 * 3600  # and ends sooner if it isn't used
-VERSION = 2  # raise it when the tables change, so an older LogSleuth refuses a newer file
-SCHEMA = f"""
-BEGIN IMMEDIATE;
-CREATE TABLE IF NOT EXISTS users (
+# One script per version of the file. Each runs once, in order; released ones never change.
+UPGRADES = ["""
+CREATE TABLE users (
     user_id TEXT PRIMARY KEY,
     email TEXT NOT NULL UNIQUE,
     password_hash TEXT NOT NULL,
@@ -36,17 +35,31 @@ CREATE TABLE IF NOT EXISTS users (
     created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
 ) STRICT;
 -- The database itself allows only one owner, even if two commands run at once.
-CREATE UNIQUE INDEX IF NOT EXISTS one_owner ON users (is_owner) WHERE is_owner = 1;
+CREATE UNIQUE INDEX one_owner ON users (is_owner) WHERE is_owner = 1;
+""", """
 -- Only a hash of the token: a copy of this file can't be used to sign in.
-CREATE TABLE IF NOT EXISTS sessions (
+CREATE TABLE sessions (
     token_hash TEXT PRIMARY KEY,
     user_id TEXT NOT NULL REFERENCES users ON DELETE CASCADE,
     created_at INTEGER NOT NULL,
     used_at INTEGER NOT NULL
 ) STRICT;
-PRAGMA user_version = {VERSION};
-COMMIT;
-"""
+""", """
+CREATE TABLE projects (
+    project_id TEXT PRIMARY KEY,
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+) STRICT;
+CREATE TABLE memberships (
+    user_id TEXT NOT NULL REFERENCES users ON DELETE CASCADE,
+    project_id TEXT NOT NULL REFERENCES projects ON DELETE CASCADE,
+    role TEXT NOT NULL CHECK (role IN ('admin', 'member')),
+    PRIMARY KEY (user_id, project_id)
+) STRICT;
+INSERT INTO projects (project_id) VALUES ('default');
+-- An owner from before projects existed keeps the logs they could already see.
+INSERT INTO memberships SELECT user_id, 'default', 'admin' FROM users WHERE is_owner = 1;
+"""]
+VERSION = len(UPGRADES)  # an older LogSleuth refuses a file with a higher version
 
 _hasher = PasswordHasher()  # Argon2id, 64 MiB per password
 _hashing = threading.Semaphore(2)  # so many logins at once can't use up the memory
@@ -63,6 +76,10 @@ def default_path() -> Path:
     return Path(os.environ.get("LOGSLEUTH_DB", "logsleuth.duckdb")).with_name("accounts.db")
 
 
+def _version(con: sqlite3.Connection) -> int:
+    return con.execute("PRAGMA user_version").fetchone()[0]
+
+
 def connect(path: Path | None = None) -> sqlite3.Connection:
     """Open the accounts file, creating it if missing. Only this system user can read it."""
     path = path or default_path()
@@ -71,11 +88,15 @@ def connect(path: Path | None = None) -> sqlite3.Connection:
     con = sqlite3.connect(path, timeout=10, autocommit=True)
     try:
         con.execute("PRAGMA foreign_keys = ON")  # deleting a user ends their sessions
-        found = con.execute("PRAGMA user_version").fetchone()[0]
-        if found > VERSION:
+        if _version(con) > VERSION:
             raise AccountError(f"{path} was made by a newer version of LogSleuth.")
-        if found < VERSION:
-            con.executescript(SCHEMA)
+        if _version(con) < VERSION:
+            con.execute("BEGIN IMMEDIATE")
+            # Read again: another process may have upgraded it while this one waited.
+            for script in UPGRADES[_version(con):]:
+                con.executescript(script)
+            con.execute(f"PRAGMA user_version = {VERSION}")
+            con.execute("COMMIT")
     except BaseException:
         con.close()
         raise
@@ -124,11 +145,18 @@ def has_owner(con: sqlite3.Connection) -> bool:
 def create_owner(con: sqlite3.Connection, email: str, password: str) -> str:
     """Create the one owner account. Returns the normalized email."""
     email = normalize_email(email)
-    password_hash = hash_password(password)
+    user_id, password_hash = uuid.uuid4().hex, hash_password(password)
+    con.execute("BEGIN IMMEDIATE")
     try:
         con.execute("INSERT INTO users (user_id, email, password_hash, is_owner) "
-                    "VALUES (?, ?, ?, 1)", [uuid.uuid4().hex, email, password_hash])
+                    "VALUES (?, ?, ?, 1)", [user_id, email, password_hash])
+        # Whoever sets LogSleuth up runs the first project. In later ones they have a role
+        # only if they are added.
+        con.execute("INSERT INTO memberships SELECT ?, project_id, 'admin' FROM projects "
+                    "WHERE project_id = 'default'", [user_id])
+        con.execute("COMMIT")
     except sqlite3.IntegrityError as e:
+        con.execute("ROLLBACK")
         raise AccountError("There is already an owner, or an account with this email.") from e
     return email
 
@@ -194,3 +222,28 @@ def session_user(con: sqlite3.Connection, token: str) -> User | None:
 
 def end_session(con: sqlite3.Connection, token: str) -> None:
     con.execute("DELETE FROM sessions WHERE token_hash = ?", [_token_hash(token)])
+
+
+def list_projects(con: sqlite3.Connection) -> list[str]:
+    return [p for (p,) in con.execute("SELECT project_id FROM projects ORDER BY project_id")]
+
+
+def create_project(con: sqlite3.Connection, name: str) -> None:
+    """Create a project with the owner, if there is one, as its first admin."""
+    if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,39}", name):
+        raise AccountError("Use up to 40 lowercase letters, digits and dashes for the name.")
+    con.execute("BEGIN IMMEDIATE")
+    try:
+        con.execute("INSERT INTO projects (project_id) VALUES (?)", [name])
+        con.execute("INSERT INTO memberships SELECT user_id, ?, 'admin' FROM users "
+                    "WHERE is_owner = 1", [name])
+        con.execute("COMMIT")
+    except sqlite3.IntegrityError as e:
+        con.execute("ROLLBACK")
+        raise AccountError(f'There is already a project "{name}".') from e
+
+
+def projects_of(con: sqlite3.Connection, user: User) -> list[tuple[str, str]]:
+    """The projects this user has a role in, as (project, role)."""
+    return con.execute("SELECT project_id, role FROM memberships WHERE user_id = ? "
+                       "ORDER BY project_id", [user.user_id]).fetchall()

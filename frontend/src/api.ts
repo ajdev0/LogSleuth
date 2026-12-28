@@ -34,6 +34,7 @@ export type Session = {
   email: string | null
   is_owner: boolean
   csrf_token: string | null
+  projects: { name: string; role: string }[]
   needs_owner: boolean
 }
 
@@ -79,17 +80,22 @@ async function post<T>(path: string, body: unknown): Promise<T> {
   return (r.status === 204 ? undefined : await r.json()) as T
 }
 
+// Every request about logs names its project; the backend checks the role each time.
+const inProject = (project: string, path: string) =>
+  `/projects/${encodeURIComponent(project)}${path}`
+
 export const api = {
   session: () => get<Session>('/auth/session').then(remember),
   login: (email: string, password: string) =>
     post<Session>('/auth/login', { email, password }).then(remember),
   logout: () => post<void>('/auth/logout', {}),
-  issues: () => get<Issue[]>('/issues'),
-  logs: (f: { q: string; service: string; level: string }) =>
-    get<LogLine[]>('/logs', { ...f, limit: '200' }),
-  ask: (question: string) => post<AskResult>('/ask', { question }),
-  runs: () => get<Run[]>('/runs'),
-  flags: () => get<LogLine[]>('/flags'),
+  issues: (project: string) => get<Issue[]>(inProject(project, '/issues')),
+  logs: (project: string, f: { q: string; service: string; level: string }) =>
+    get<LogLine[]>(inProject(project, '/logs'), { ...f, limit: '200' }),
+  ask: (project: string, question: string) =>
+    post<AskResult>(inProject(project, '/ask'), { question }),
+  runs: (project: string) => get<Run[]>(inProject(project, '/runs')),
+  flags: (project: string) => get<LogLine[]>(inProject(project, '/flags')),
 }
 
 export type StreamEvent =
@@ -99,8 +105,10 @@ export type StreamEvent =
   | { type: 'error'; message: string }
 
 // EventSource can't send a POST body, so read the event stream from fetch instead.
-export async function askStream(question: string, onEvent: (e: StreamEvent) => void) {
-  const r = await fetch('/api/ask/stream', {
+export async function askStream(
+  project: string, question: string, onEvent: (e: StreamEvent) => void,
+) {
+  const r = await fetch(`/api${inProject(project, '/ask/stream')}`, {
     method: 'POST',
     headers: jsonHeaders(),
     body: JSON.stringify({ question }),

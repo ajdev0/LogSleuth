@@ -130,13 +130,18 @@ def test_the_database_refuses_lines_without_a_project(db):
 def test_project_option(db, tmp_path):
     log = tmp_path / "app.log"
     log.write_text("2026-12-01T14:30:00+00:00 ERROR api DB timeout\n")
+    typo = run("ingest", log, "--project", "shop")
+    assert typo.exit_code == 2 and not db.exists()
+    assert run("create-project", "shop").exit_code == 0
+    assert run("create-project", "shop").exit_code == 1  # it exists already
     assert "1 lines" in run("ingest", log, "--project", "shop").output
     assert "1 lines" in run("ingest", log).output  # the same file, in the default project
     assert "skipped" in run("ingest", log, "--project", "shop").output
     assert "DB timeout" in run("search", "--project", "shop").output
+    run("create-project", "other")
     assert "DB timeout" not in run("search", "--project", "other").output
     for name in ("", "Shop", "a b", "../x", "-x", "x" * 41):
-        assert run("search", f"--project={name}").exit_code == 2, name
+        assert run("create-project", "--", name).exit_code == 1, name
 
 
 # --- migrating ---
@@ -191,7 +196,7 @@ def test_an_old_database_is_never_changed_without_asking(db, tmp_path):
 def test_the_web_app_names_the_command(db, tmp_path):
     from tests.test_api import signed_in
     old_database(db)
-    r = signed_in(TestClient(api)).get("/logs")
+    r = signed_in(TestClient(api)).get("/projects/default/logs")
     assert r.status_code == 503 and "logsleuth migrate" in r.json()["detail"]
 
 

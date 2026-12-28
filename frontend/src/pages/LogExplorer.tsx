@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { api, type LogLine } from '../api'
 import { utc } from '../format'
+import { useProject } from '../project'
 import Message from '../components/Message'
 
 type Filters = { q: string; service: string; level: string }
@@ -12,6 +13,7 @@ const LEVEL_COLOR: Record<string, string> = {
 
 
 export default function LogExplorer() {
+  const project = useProject()
   const [draft, setDraft] = useState<Filters>(EMPTY)     // what the user is typing
   const [filters, setFilters] = useState<Filters>(EMPTY) // what was last searched
   const [rows, setRows] = useState<LogLine[]>([])
@@ -22,12 +24,12 @@ export default function LogExplorer() {
     // If filters change again before this request returns, ignore the old answer,
     // so a slow earlier response can't overwrite newer results.
     let stale = false
-    api.logs(filters)
+    api.logs(project, filters)
       .then((r) => { if (!stale) setRows(r) })
       .catch((e) => { if (!stale) setError(String(e)) })
       .finally(() => { if (!stale) setLoading(false) })
     return () => { stale = true }
-  }, [filters])
+  }, [project, filters])
 
   function submit(e: FormEvent) {
     e.preventDefault()

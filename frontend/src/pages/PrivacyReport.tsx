@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { api, type LogLine, type Run } from '../api'
 import Message from '../components/Message'
 import { utc, utcDateTime } from '../format'
+import { useProject } from '../project'
 
 const LABELS: Record<string, string> = {
   email: 'Email address',
@@ -18,16 +19,17 @@ const total = (counts: Record<string, number>) =>
   Object.values(counts).reduce((a, b) => a + b, 0)
 
 export default function PrivacyReport() {
+  const project = useProject()
   const [runs, setRuns] = useState<Run[] | null>(null)
   const [flags, setFlags] = useState<LogLine[]>([])
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
     // Both requests run in parallel; the page waits for both.
-    Promise.all([api.runs(), api.flags()])
+    Promise.all([api.runs(project), api.flags(project)])
       .then(([r, f]) => { setRuns(r); setFlags(f) })
       .catch((e) => setError(String(e)))
-  }, [])
+  }, [project])
 
   if (error) return <p role="alert" className="text-red-300">Could not load the report: {error}</p>
   if (!runs) return <p className="text-gray-400">Loading…</p>
