@@ -7,6 +7,7 @@ which redacts before storing. Signing in is handled in auth.py.
 import json
 import logging
 from collections.abc import Iterator
+from contextlib import closing
 from datetime import datetime
 from typing import Annotated
 
@@ -16,7 +17,7 @@ from fastapi import APIRouter, Depends, FastAPI, HTTPException, Path, Query, Req
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
-from logsleuth import auth, store
+from logsleuth import accounts, audit, auth, store
 from logsleuth.access import Action
 from logsleuth.ask import answer, prepare, stream_answer
 from logsleuth.guard import PromptBlocked, ScopeError, check_scope
@@ -155,7 +156,14 @@ class AskOut(BaseModel):
     warnings: list[str] = []  # what the output guardrails changed, shown in the UI
 
 
-@project_api.post("/ask", response_model=AskOut)
+def record_question(project: Askable, body: AskIn,
+                    session: Annotated[auth.Session, Depends(auth.require_session)]) -> None:
+    """Runs before the question is answered, so no question goes unrecorded."""
+    with closing(accounts.connect()) as con:
+        audit.record(con, session.user.email, "ask", project, audit.mask(body.question))
+
+
+@project_api.post("/ask", response_model=AskOut, dependencies=[Depends(record_question)])
 def ask_question(project: Askable, body: AskIn, con: Con):
     """Answer a question about the logs with the local LLM, citing evidence lines."""
     try:
@@ -183,7 +191,7 @@ def _sse(event: dict) -> str:
     return f"data: {json.dumps(event)}\n\n"
 
 
-@project_api.post("/ask/stream")
+@project_api.post("/ask/stream", dependencies=[Depends(record_question)])
 def ask_stream(project: Askable, body: AskIn, con: Con):
     """Like /ask, but sends the answer piece by piece as Server-Sent Events."""
     # Do all database work and the input guard BEFORE streaming starts, so a
