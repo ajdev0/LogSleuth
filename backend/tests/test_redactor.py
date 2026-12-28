@@ -2,6 +2,8 @@ import random
 import re
 from collections import Counter
 
+import pytest
+
 from logsleuth.redactor import DETECTORS, Redactor, _may_match
 
 KEY = b"test-key-0123456789abcdef"
@@ -89,3 +91,26 @@ def test_fast_detectors_match_exactly_what_the_plain_ones_do():
                 assert _may_match(det, text.lower()), (det.kind, text)
     # The random text must really exercise every detector, or the test proves nothing.
     assert all(matched[det.kind] > 50 for det in DETECTORS), matched
+
+
+@pytest.mark.parametrize("text", [
+    '{"level": 30, "time": 1796135400123, "pid": 1}',
+    '{"level":30,"time":1796135400123,"pid":1}',
+    '{"ts": 1796135400}',
+    '{"timestamp": 1000000008}',  # also passes the national ID checksum
+])
+def test_log_times_are_not_masked(text):
+    assert Redactor(KEY).redact(text) == text
+
+
+@pytest.mark.parametrize("text", [
+    '{"time": "+966512345678"}',
+    '{"time": 966512345678}',        # a phone number, not a time
+    '{"ts": 4111111111111111}',      # a card number
+    '{"phone": 1796135400123}',      # the same digits under another key
+    '{"uptime": 1796135400123}',
+    'time=1796135400123',
+    '{"time": 1796135400123, "phone": 1796135400123}',
+])
+def test_other_numbers_near_time_keys_are_still_masked(text):
+    assert "<" in Redactor(KEY).redact(text)
