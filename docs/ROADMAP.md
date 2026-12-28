@@ -18,7 +18,7 @@ LogSleuth v2: from a working demo to a lightweight, self-hosted product. One pul
   - [x] Bulk insert (#5)
   - [x] Cheaper detector prechecks (#6)
 - [x] Optional workers: `--workers N` (default 1), after single-core work is done (#11)
-- [ ] Issues at ingest time: persisted Drain state and an incrementally updated `issues` table
+- [x] Issues grouped once and reused until the logs change (#12). This replaces "issues at ingest time", moved to Phase 3: grouping takes about 0.6 s on 600,000 lines, against 17–40 s for the AI's answer, so a table would not pay off yet
 - [ ] Ingest dedupe by SHA-256, plus `--replace`
 
 Bugs found along the way:
@@ -63,6 +63,7 @@ Upload:
 - [ ] OpenTelemetry logs (OTLP over HTTP, JSON first)
 - [ ] More formats: Kubernetes CRI, logfmt, nginx access logs, Spring Boot
 - [ ] Sources page: last seen, lines per minute, parse rate
+- [ ] Issues at ingest time (moved from Phase 1): persisted Drain state and an incrementally updated `issues` table, scoped by project. Live logs would make the remembered issues out of date all the time
 - [ ] End-to-end test with Vector in a Compose profile
 
 **Done when:** the Sources page shows a live Docker source and a Kubernetes example, and the integration docs are tested.
@@ -134,3 +135,4 @@ Insert speed didn't change as the table grew from 0 to 200k rows.
 | 2026-12-28 | #9 | Pino log times are no longer masked as phone numbers | 49,727 false phone matches gone in 50k lines, nothing else changed |
 | 2026-12-28 | #10 | The Privacy Report counts values found only in the raw line | IP addresses counted in the 50k-line file: 0 → 55,084 |
 | 2026-12-28 | #11 | `--workers N` for ingest | 600k lines on battery: 85.8 s with 1 worker, 41.8 s with 2, 33.1 s with 4 |
+| 2026-12-28 | #12 | Issues are grouped once and reused until the logs change; the issues table moves to Phase 3 | Issues page on 600k lines, repeat loads: 570 ms → 20 ms |

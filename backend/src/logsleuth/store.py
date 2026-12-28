@@ -107,6 +107,20 @@ def list_runs(con, limit: int = 20) -> list[dict]:
     return [{"run_id": r[0], "started_at": r[1], "files": json.loads(r[2]),
              "lines": r[3], "pii_counts": json.loads(r[4])} for r in rows]
 
+def data_version(con) -> tuple | None:
+    """Changes whenever logs are added or replaced. None for an in-memory database.
+
+    The run ID is random, so a database deleted and rebuilt with the same number of
+    lines still gets a new version. The line count catches an ingest that was cut
+    short: it stored lines but no run.
+    """
+    path, lines, run_id = con.execute(
+        "SELECT (SELECT path FROM duckdb_databases() WHERE database_name = current_database()), "
+        "(SELECT count(*) FROM logs), "
+        "(SELECT run_id FROM runs ORDER BY started_at DESC LIMIT 1)").fetchone()
+    return (path, lines, run_id) if path else None
+
+
 def rows_for_issues(con, levels=("ERROR", "WARN", "FATAL"), request_ids: bool = False):
     """Warning-and-above lines, oldest first, for issue clustering.
 

@@ -12,7 +12,7 @@ import typer
 from logsleuth import store
 from logsleuth.ask import answer
 from logsleuth.guard import PromptBlocked
-from logsleuth.issues import build_issues
+from logsleuth.issues import current_issues
 from logsleuth.parser import read_lines
 from logsleuth.pipeline import Pipeline
 from logsleuth.prompt import format_line
@@ -69,7 +69,7 @@ def search(text: Annotated[str | None, typer.Argument()] = None,
 def issues(limit: int = 10):
     """Show distinct problems, biggest first."""
     con = store.connect(read_only=True)
-    for i in build_issues(store.rows_for_issues(con))[:limit]:
+    for i in current_issues(con)[:limit]:
         last = f"{i.last_seen:%H:%M:%S}" if i.last_seen else "--:--:--"
         typer.echo(f"{i.count:>6}  {i.level:<5} last {last}  "
                    f"[{', '.join(sorted(i.services))}]  {i.template}")
