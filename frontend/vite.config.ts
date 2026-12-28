@@ -8,7 +8,7 @@ export default defineConfig({
     // Forward /api/* to FastAPI, so the browser sees one origin (no CORS setup).
     proxy: {
       '/api': {
-        target: 'http://localhost:8000',
+        target: process.env.LOGSLEUTH_API ?? 'http://localhost:8000',
         rewrite: (path) => path.replace(/^\/api/, ''),
       },
     },

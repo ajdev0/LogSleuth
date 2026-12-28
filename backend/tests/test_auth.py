@@ -172,3 +172,22 @@ def test_an_accounts_file_from_the_previous_version_is_upgraded(tmp_path):
     con = accounts.connect(path)
     assert accounts.start_session(con, accounts.check_login(con, EMAIL, GOOD))
     con.close()
+
+
+def test_every_endpoint_needs_a_login(client, tmp_path, monkeypatch):
+    # No log database exists here, so a 401 also shows that the check comes first.
+    monkeypatch.setenv("LOGSLEUTH_DB", str(tmp_path / "missing.duckdb"))
+    found = [(method, path) for path, methods in app.openapi()["paths"].items()
+             for method in methods]
+    assert {"/logs", "/ask", "/ask/stream", "/auth/logout"} <= {path for _, path in found}
+    for method, path in found:
+        r = client.request(method, path.replace("{request_id}", "r-1"), json={"question": "Why?"})
+        assert (r.status_code == 401) == (path not in auth.OPEN), (method, path, r.status_code)
+    for path in ("/docs", "/redoc", "/openapi.json"):
+        assert client.get(path).status_code == 404
+
+
+def test_asking_needs_the_csrf_header(client):
+    login(client)
+    for path in ("/ask", "/ask/stream"):
+        assert client.post(path, json={"question": "Why did it fail?"}).status_code == 403

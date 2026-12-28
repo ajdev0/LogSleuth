@@ -63,7 +63,7 @@ Access control (before the upload UI):
 - [ ] Users and sessions: Argon2 password hashes, HTTP-only cookies, CSRF protection
   - [x] Accounts file, password hashing and `logsleuth create-owner` (#17). Nothing asks for a login yet
   - [x] Sign-in endpoints: login, logout, sessions, CSRF protection, waiting after wrong passwords (#18)
-  - [ ] Login page; every page and endpoint needs a login
+  - [x] Login page; every page and endpoint needs a login (#19)
   - [ ] Invite links and managing members (last, once the limits below are in place)
 - [ ] Projects and roles: Admin, Member, Ingest token
 - [ ] One authorization function: `can(user, action, project)`
@@ -184,3 +184,4 @@ Insert speed didn't change as the table grew from 0 to 200k rows.
 | 2026-12-28 | #16 | Quoted coordinates are masked; the PII benchmark now includes locations | locations leaked in the new benchmark: 488 of 1,000 → 0 |
 | 2026-12-28 | #17 | Accounts file, password hashing and `create-owner` | one password check: 28 ms, 64 MiB |
 | 2026-12-29 | #18 | Sign-in endpoints; the other endpoints don't need a login yet | 16 new tests, 228 in total |
+| 2026-12-29 | #19 | Login page; every endpoint is closed unless listed as open; Docker listens on this computer only | 230 tests; login flows checked in a browser |

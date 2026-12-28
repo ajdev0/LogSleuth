@@ -28,6 +28,7 @@ LogSleuth is built for that constraint:
 | **Request tracing** | Follow one request ID across every service, with timing |
 | **Ask AI** | Picks the answer shape from the question (see below), with clickable citations |
 | **Privacy Report** | What was masked per run, plus log lines that look like prompt-injection attempts |
+| **Login** | The web UI and every API endpoint need a login. Passwords are stored as Argon2id hashes; sessions end after 12 hours unused |
 | **Web UI + CLI** | React UI and a `logsleuth` command share the same backend logic |
 
 ## Quick start (Docker)
@@ -47,11 +48,16 @@ echo "LOGSLEUTH_HMAC_KEY=$(openssl rand -hex 32)" > .env
 uv run --with faker python demo/generate_logs.py --incident bad_config --noise 0.3
 docker compose up --build -d
 docker compose exec backend logsleuth ingest /logs
+
+# 4. Create your account (asks for an email and a password of at least 15 characters)
+docker compose exec backend logsleuth create-owner
 ```
 
-Open **http://localhost:8080** and ask: *"Why did checkout fail?"*
+Open **http://localhost:8080**, sign in and ask: *"Why did checkout fail?"*
 
 The first answer can take up to a minute while the model loads; later answers take roughly 25–50 seconds on an 8 GB M1.
+
+LogSleuth listens only on the computer it runs on. To open it from other computers, put a reverse proxy with HTTPS in front of port 8080; without HTTPS the browser won't keep the login.
 
 ## Development setup
 
@@ -61,6 +67,7 @@ cd backend
 echo "LOGSLEUTH_HMAC_KEY=$(openssl rand -hex 32)" > .env
 uv sync
 uv run --env-file .env logsleuth ingest ../demo/logs
+uv run --env-file .env logsleuth create-owner                 # once: your account for the web UI
 uv run --env-file .env uvicorn logsleuth.api:app --reload
 
 # Frontend (Node 24) — in a second terminal

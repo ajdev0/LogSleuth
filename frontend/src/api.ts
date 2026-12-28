@@ -29,8 +29,32 @@ export type Run = {
   lines: number
   pii_counts: Record<string, number>
 }
+
+export type Session = {
+  email: string | null
+  is_owner: boolean
+  csrf_token: string | null
+  needs_owner: boolean
+}
+
+// Sent with every change, so other sites can't act in the user's name. The login itself
+// is a cookie that scripts can't read.
+let csrfToken = ''
+let onSignedOut = () => {}
+export const whenSignedOut = (callback: () => void) => { onSignedOut = callback }
+
+function remember(session: Session): Session {
+  csrfToken = session.csrf_token ?? ''
+  return session
+}
+
+const jsonHeaders = () => ({ 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken })
+
 // FastAPI explains errors in "detail" (a string for our own errors); show that to users.
 async function errorFrom(r: Response): Promise<Error> {
+  // The session ended while the page was open. A wrong password is a 401 too, but
+  // then the login page is already showing.
+  if (r.status === 401 && !r.url.endsWith('/auth/login')) onSignedOut()
   const data = await r.json().catch(() => null)
   const detail = typeof data?.detail === 'string' ? data.detail : `API returned ${r.status}`
   return new Error(detail)
@@ -48,14 +72,18 @@ async function get<T>(path: string, params: Record<string, string> = {}): Promis
 async function post<T>(path: string, body: unknown): Promise<T> {
   const r = await fetch(`/api${path}`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: jsonHeaders(),
     body: JSON.stringify(body),
   })
   if (!r.ok) throw await errorFrom(r)
-  return r.json() as Promise<T>
+  return (r.status === 204 ? undefined : await r.json()) as T
 }
 
 export const api = {
+  session: () => get<Session>('/auth/session').then(remember),
+  login: (email: string, password: string) =>
+    post<Session>('/auth/login', { email, password }).then(remember),
+  logout: () => post<void>('/auth/logout', {}),
   issues: () => get<Issue[]>('/issues'),
   logs: (f: { q: string; service: string; level: string }) =>
     get<LogLine[]>('/logs', { ...f, limit: '200' }),
@@ -74,7 +102,7 @@ export type StreamEvent =
 export async function askStream(question: string, onEvent: (e: StreamEvent) => void) {
   const r = await fetch('/api/ask/stream', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: jsonHeaders(),
     body: JSON.stringify({ question }),
   })
   if (!r.ok || !r.body) throw await errorFrom(r)

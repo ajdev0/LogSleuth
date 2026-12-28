@@ -1,7 +1,7 @@
 import pytest
 from fastapi.testclient import TestClient
 
-from logsleuth import store
+from logsleuth import accounts, auth, store
 from logsleuth.api import app
 from tests.test_store import rec
 
@@ -14,7 +14,14 @@ def client(tmp_path, monkeypatch):
     store.record_run(con, "run1", ["app.log"], 2, {"email": 3})
     con.close()
     monkeypatch.setenv("LOGSLEUTH_DB", db)
-    return TestClient(app)
+    monkeypatch.delenv("LOGSLEUTH_ACCOUNTS_DB", raising=False)
+    con = accounts.connect()
+    accounts.create_owner(con, "owner@example.com", "made up words for tests")
+    token = accounts.start_session(
+        con, accounts.check_login(con, "owner@example.com", "made up words for tests"))
+    con.close()
+    return TestClient(app, cookies={auth.COOKIE: token},
+                      headers={auth.CSRF_HEADER: accounts.csrf_token(token)})
 
 
 def test_logs_filtering(client):

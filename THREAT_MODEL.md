@@ -1,6 +1,6 @@
 # Threat model
 
-This document describes what LogSleuth protects, against whom, how, and what is out of scope. It covers v1: a single-user, self-hosted deployment.
+This document describes what LogSleuth protects, against whom, how, and what is out of scope. It covers a self-hosted deployment with one account, the owner. Projects and more accounts are being added in Phase 2.
 
 ## What we protect
 
@@ -43,6 +43,8 @@ Log files ──► [ingest: parse + redact] ──► DuckDB ──► [retriev
 | `--replace` deletes the wrong lines | Deletes only if the number of lines matches the file's record exactly; otherwise it refuses. Each file is replaced completely or not at all | `store.delete_file`, `tests/test_duplicate_files.py` |
 | Stolen `accounts.db` reveals passwords | Only Argon2id hashes with their own salts are stored, above the OWASP minimum; only the system user running LogSleuth can read the file | `accounts.py`, `tests/test_accounts.py` |
 | Password leaks through shell history or the list of running programs | `create-owner` accepts it only at a hidden prompt; there is no default password | `cli.py` |
+| Someone without an account reads logs or uses the AI | Every endpoint needs a login unless it is listed as open (health check, login, session status). A test calls all of them without a login | `auth.require_login`, `tests/test_auth.py` |
+| Passwords or cookies read on the network | Docker listens only on this computer. From anywhere else the cookie needs HTTPS, and the login page says so instead of asking for a password | `compose.yaml`, `Login.tsx` |
 | Stolen login cookie or `accounts.db` | Scripts can't read the cookie, and it needs HTTPS except on localhost. The file holds only hashes of session tokens. Sessions end after 12 hours unused, after 7 days, or at logout | `auth.py`, `accounts.py`, `tests/test_auth.py` |
 | Another website acts in the user's name (CSRF) | The cookie is `SameSite=Strict`, and changes need a header tied to the session. Login accepts only JSON, which other sites can't send | `auth.py` |
 | Password guessing | After 5 wrong tries for an account from one address, waits grow from 30 seconds to 15 minutes; 20 tries per address across accounts | `auth.Throttle` |
@@ -64,7 +66,8 @@ Log files ──► [ingest: parse + redact] ──► DuckDB ──► [retriev
 
 ## Out of scope (v1)
 
-- **Authentication and multi-user access control.** Anyone who can reach the UI can use it. Accounts can be created since Phase 2 started, but nothing asks for a login yet. Run it on a trusted machine or network.
+- **People who can use the terminal or open the database files.** The commands don't ask for a login, because whoever can run them can already read the files.
+- **Separating several users.** There is one account so far; it sees everything.
 - **Encryption at rest.** The database file is not encrypted; rely on disk encryption.
 - **Un-masking.** Original values are never stored, so they can't be recovered — by design.
 - **Personal data the detectors don't recognize** (names in free text, unusual ID formats, non-English formats).
