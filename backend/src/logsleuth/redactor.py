@@ -152,20 +152,28 @@ class Redactor:
         digest = hmac.new(self._key, f"{kind}:{value}".encode(), hashlib.sha256)
         return f"<{kind}:{digest.hexdigest()[:10]}>"
 
-    def redact(self, text: str, count: bool = True) -> str:
-        """Return text with every sensitive value swapped for its token."""
-        out, last = [], 0
+    def _mask(self, text: str) -> tuple[str, Counter[str]]:
+        """Return text with every sensitive value swapped for its token, and what was swapped."""
+        out, last, counts = [], 0, Counter()
         for start, end, kind in find_spans(text):
             out.append(text[last:start])
             out.append(self.token(kind, text[start:end]))
-            if count:
-                self.counts[kind] += 1
+            counts[kind] += 1
             last = end
         out.append(text[last:])
-        return "".join(out)
+        return "".join(out), counts
+
+    def redact(self, text: str) -> str:
+        """Return text with every sensitive value swapped for its token."""
+        masked, counts = self._mask(text)
+        self.counts.update(counts)
+        return masked
 
     def redact_record(self, rec: LogRecord) -> LogRecord:
         """Return a redacted copy; the original record is never modified."""
-        # raw contains message, so count only once to keep the report accurate.
-        return replace(rec, message=self.redact(rec.message),
-                       raw=self.redact(rec.raw, count=False))
+        message, in_message = self._mask(rec.message)
+        raw, in_raw = self._mask(rec.raw)
+        # The message is built from the raw line, so most values are in both. For each kind,
+        # take the larger count (what | does): each value counts once, wherever it was found.
+        self.counts.update(in_message | in_raw)
+        return replace(rec, message=message, raw=raw)

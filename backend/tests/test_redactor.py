@@ -4,6 +4,7 @@ from collections import Counter
 
 import pytest
 
+from logsleuth.parser import parse_line
 from logsleuth.redactor import DETECTORS, Redactor, _may_match
 
 KEY = b"test-key-0123456789abcdef"
@@ -114,3 +115,18 @@ def test_log_times_are_not_masked(text):
 ])
 def test_other_numbers_near_time_keys_are_still_masked(text):
     assert "<" in Redactor(KEY).redact(text)
+
+
+def test_report_counts_values_found_only_in_the_raw_line():
+    r = Redactor(KEY)
+    r.redact_record(parse_line(
+        '{"msg":"login ali@example.com","req":{"headers":{"x-forwarded-for":"37.144.103.224"}}}',
+        "app.log"))
+    assert r.counts == {"email": 1, "ip": 1}  # the email is in message and raw, but is one value
+
+
+def test_report_counts_plain_lines_once_and_repeated_values_each_time():
+    r = Redactor(KEY)
+    r.redact_record(parse_line(
+        "2026-12-01T14:30:00+00:00 INFO mail from=a@example.com to=b@example.com", "app.log"))
+    assert r.counts == {"email": 2}
