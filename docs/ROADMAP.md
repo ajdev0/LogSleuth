@@ -6,9 +6,7 @@ LogSleuth v2: from a working demo to a lightweight, self-hosted product. One pul
 
 - [x] Pull request template
 - [x] This roadmap
-- [x] Branches: `overview-answers` merged (#1); `incident-labels` parked (see below)
-
-**Parked:** `incident-labels` (focused answers for background issues, and incident labels in the prompt) is unfinished local work, not yet pushed. It changes `ask.py`, `issues.py`, `prompt.py` and the answer evals. It needs its own PR, ideally before "Issues at ingest time", which touches the same code.
+- [x] Branches: `overview-answers` merged (#1); `incident-labels` finished in its own PR (#3)
 
 ## Phase 1 · Speed first
 
@@ -85,3 +83,4 @@ Upload:
 | Date | PR | What changed | Key number |
 |---|---|---|---|
 | 2026-12-28 | #2 | PR template, roadmap, ingest benchmark | baseline: 600k lines in 284.5 s (2,109 lines/s) |
+| 2026-12-28 | #3 | Focused answers for background issues; issues labeled by when they started | targeted evals 9/9, no regression elsewhere |

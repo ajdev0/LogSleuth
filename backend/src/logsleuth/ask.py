@@ -41,15 +41,18 @@ class Answer:
     warnings: list[str] = field(default_factory=list)  # what the output guard changed
     # Overview answers: per problem, its own evidence lines and the ones the model cited.
     problems: list[dict] = field(default_factory=list)
+    kind: str = "incident"  # the answer format the router chose: check it first if odd
+    model_text: str = ""    # structured answers: only the model's own words, for grading
 
 
 @dataclass
 class Prepared:
     """Everything needed to ask the model, built before any answer starts."""
-    kind: str               # "overview" or "incident"
+    kind: str               # "overview", "focused" or "incident"
     messages: list[dict]
     lines: list[tuple]
-    problems: list[Issue]   # overview: the listed problems, in order
+    problems: list[Issue]   # overview: the listed problems; focused: the one issue
+    onset: datetime | None = None
 
 
 # Overview replies must have this shape. Code writes the counts, times and order;
@@ -82,6 +85,20 @@ def suspicion(issue: Issue, onset: datetime | None) -> float:
         score += TIMING_BONUS  # appeared when things broke; background noise was there all along
     # log10: 300 lines beats 3 lines, but only by a little; volume isn't importance.
     return score + math.log10(issue.count + 1)
+
+
+def phase(issue: Issue, onset: datetime | None) -> str:
+    """When an issue started, relative to the incident. Empty if unknown.
+
+    Uses the same window as the timing bonus: from 2 minutes before to 30 s after onset.
+    """
+    if not onset or not issue.first_seen:
+        return ""
+    if issue.first_seen < onset - ONSET_BEFORE:
+        return "background"  # was already happening, so it can't be what changed
+    if issue.first_seen <= onset + ONSET_AFTER:
+        return "started with the incident"
+    return "started after the incident began"
 
 
 def rank_issues(issues: list[Issue]) -> list[Issue]:
@@ -128,39 +145,117 @@ def _overview(con) -> list[Issue]:
     return ranked[:OVERVIEW_TOP]
 
 
-def gather_context(con, question: str):
-    """The issues to show the model, plus example lines in time order.
+def choose_kind(question: str, best: Issue | None) -> str:
+    """The one place that picks the answer format.
 
-    Overview questions get the top problems by count. Incident questions get
-    suspects (severity and timing) plus issues related to the question.
+    overview  the wording asks about problems in general ("most frequent errors")
+    focused   the issue closest to the question was already there before the
+              incident (background), e.g. "Why are email notifications failing?"
+    incident  everything else, e.g. "Why did checkout fail?"
     """
     if question_kind(question) == "overview":
-        suspects, related = _overview(con), []
+        return "overview"
+    if best is not None and best.phase == "background":
+        return "focused"
+    return "incident"
+
+
+LINKED_REQUESTS = 3  # request IDs followed to find lines that share them
+
+
+def linked_rows(con, issue: Issue) -> list[tuple]:
+    """Lines from other services that share request IDs with this issue.
+
+    These are the only links the logs themselves prove, so they're the only
+    other evidence a focused answer gets.
+    """
+    rows = []
+    for rid in sorted(issue.request_ids)[:LINKED_REQUESTS]:
+        rows += [r for r in store.trace(con, rid) if r[1] not in issue.services]
+    return rows
+
+
+def gather_context(con, question: str):
+    """Pick the answer format, then the issues and example lines (in time order) for it.
+
+    Returns (kind, suspects, related, lines, onset). Overview questions get the top
+    problems by count. Focused questions get only the issue asked about, plus lines
+    from the same requests. Incident questions get suspects (severity and timing)
+    and issues related to the question, each labeled with when it started.
+    """
+    onset, extra = None, []
+    if question_kind(question) == "overview":
+        kind, suspects, related = "overview", _overview(con), []
     else:
-        issues = build_issues(store.rows_for_issues(con))
-        suspects = rank_issues(issues)[:SUSPECTS]
+        issues = build_issues(store.rows_for_issues(con, request_ids=True))
+        onset = incident_onset(issues)
+        for issue in issues:
+            issue.phase = phase(issue, onset)
         try:
             candidates = relevant_issues(question, issues, SUSPECTS + RELATED)
         except httpx.HTTPError:
             candidates = []  # embeddings unavailable: still answer from incident evidence
-        taken = {id(i) for i in suspects}
-        related = [i for i in candidates if id(i) not in taken][:RELATED]
+        kind = choose_kind(question, candidates[0] if candidates else None)
+        if kind == "focused":
+            suspects, related = candidates[:1], []
+            extra = linked_rows(con, suspects[0])
+        else:
+            suspects = rank_issues(issues)[:SUSPECTS]
+            taken = {id(i) for i in suspects}
+            related = [i for i in candidates if id(i) not in taken][:RELATED]
 
     lines: list[tuple] = []
     for issue in [*suspects, *related]:
         for row in issue_rows(issue):  # one example per duplicate shows its impact (HTTP status)
             if row not in lines:
                 lines.append(row)
+    lines += [r for r in extra if r not in lines]
     lines.sort(key=lambda r: r[0] or OLDEST)
-    return suspects, related, lines
+    return kind, suspects, related, lines, onset
 
 def prepare(con, question: str) -> Prepared:
     """Gather evidence and build a checked prompt. Raises PromptBlocked if unsafe."""
-    kind = question_kind(question)
-    suspects, related, lines = gather_context(con, question)
-    messages = build_messages(question, suspects, related, lines)
+    kind, suspects, related, lines, onset = gather_context(con, question)
+    messages = build_messages(question, suspects, related, lines, onset, kind)
     check_prompt("\n".join(m["content"] for m in messages))  # before: fails closed
-    return Prepared(kind, messages, lines, suspects if kind == "overview" else [])
+    return Prepared(kind, messages, lines, suspects if kind != "incident" else [], onset)
+
+
+def focused_schema(allowed: list[int]) -> dict:
+    """Reply shape for focused answers. Citations are an enum of the lines shown, which
+    are only the issue's own and those sharing its requests: nothing else can be cited."""
+    return {
+        "type": "object",
+        "properties": {"explanation": {"type": "string"},
+                       "citations": {"type": "array", "items": {"type": "integer", "enum": allowed},
+                                     "minItems": 1}},
+        "required": ["explanation", "citations"],
+    }
+
+
+def render_focused(issue: Issue, lines: list[tuple], onset: datetime | None, reply: str):
+    """Write the focused answer: the issue's facts from code, the explanation from the model.
+
+    Returns the text, the citation check ({own, cited}) and the model's own words.
+    """
+    try:
+        data = json.loads(reply)
+    except ValueError:
+        data = {}
+    data = data if isinstance(data, dict) else {}
+    allowed = set(range(1, len(lines) + 1))
+    cited = [c for c in data.get("citations", []) if isinstance(c, int) and c in allowed]
+    explanation = str(data.get("explanation", "")).strip() or "The model gave no explanation."
+    services = ", ".join(sorted(issue.services)) or "unknown service"
+    text = (f"**`{issue.template}`**\n"
+            f"{issue.count}× {issue.level} in {services}, first seen {stamp(issue.first_seen)}, "
+            f"last seen {stamp(issue.last_seen)} (UTC)")
+    if issue.phase == "background" and onset:
+        text += (f"\nBackground: already happening since {stamp(issue.first_seen)}, before the "
+                 f"incident that started {stamp(onset)}")
+    text += f"\n\n{explanation} {''.join(f'[{c}]' for c in cited)}".rstrip()
+    check = {"number": 1, "own": list(range(1, len(lines) + 1)), "cited": cited}
+    return text, [check], explanation
 
 
 def _causes(reply: str) -> dict[int, dict]:
@@ -198,13 +293,20 @@ def render_overview(problems: list[Issue], lines: list[tuple], reply: str):
 
 
 def _complete(p: Prepared) -> Answer:
+    model_text = ""
     if p.kind == "overview":
         reply = llm.chat(p.messages, schema=OVERVIEW_SCHEMA)
         text, problems = render_overview(p.problems, p.lines, reply)
+        model_text = "\n".join(i.get("cause", "") for i in _causes(reply).values())
+    elif p.kind == "focused":
+        schema = focused_schema(list(range(1, len(p.lines) + 1)))
+        reply = llm.chat(p.messages, schema=schema)
+        text, problems, model_text = render_focused(p.problems[0], p.lines, p.onset, reply)
     else:
         text, problems = llm.chat(p.messages), []
     checked = check_answer(text, len(p.lines))  # after: fixes or withholds
-    return Answer(text=checked.text, lines=p.lines, warnings=checked.warnings, problems=problems)
+    return Answer(text=checked.text, lines=p.lines, warnings=checked.warnings, problems=problems,
+                  kind=p.kind, model_text=model_text)
 
 
 def answer(con, question: str) -> Answer:
@@ -213,9 +315,9 @@ def answer(con, question: str) -> Answer:
 
 
 def stream_answer(p: Prepared) -> Iterator[dict]:
-    """Answer events for the UI. Overview answers are JSON until code renders them,
-    so they arrive whole as one final event; incident answers stream word by word."""
-    if p.kind == "overview":
+    """Answer events for the UI. Overview and focused answers are JSON until code renders
+    them, so they arrive whole as one final event; incident answers stream word by word."""
+    if p.kind in ("overview", "focused"):
         result = _complete(p)
         yield {"type": "final", "answer": result.text, "warnings": result.warnings}
     else:

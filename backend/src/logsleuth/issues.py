@@ -41,6 +41,9 @@ class Issue:
     request_ids: set[str] = field(default_factory=set)  # only when rows carry them
     # Smaller issues logged for the same requests, e.g. the gateway's 503 for a failed SMS.
     also_seen_in: list[Issue] = field(default_factory=list)
+    # Incident questions: "background", "started with the incident" or
+    # "started after the incident began". Set by code from the estimated onset.
+    phase: str = ""
 
 
 def build_issues(rows: Iterable[tuple]) -> list[Issue]:

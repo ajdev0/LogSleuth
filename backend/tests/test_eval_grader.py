@@ -131,3 +131,44 @@ def test_saved_answers_can_be_graded_again(tmp_path):
     regraded = grade(saved["answer"], saved["n_lines"], OVERVIEW_SCENARIO, saved["counts"],
                      saved["problems"])[0]
     assert regraded == saved["checks"]
+
+
+# Real answers (qwen3.5:4b, noise 0.3) that passed every check of the time. Kept word for word.
+DATA = Path(__file__).parent / "data"
+
+
+def test_background_noise_in_the_incident_chain_fails():
+    text = (DATA / "incident_background_in_chain.md").read_text()
+    checks = grade(text, 24, SCENARIOS[0])[0]
+    assert checks["found the root cause"]  # right cause, but noise told as part of the story
+    assert not checks["no off-topic issues"]
+
+
+def test_another_problems_impact_fails():
+    from evals.answers import TARGETED
+    text = (DATA / "targeted_foreign_impact.md").read_text()
+    checks = grade(text, 24, TARGETED[0])[0]
+    assert checks["found the root cause"]
+    assert not checks["no off-topic issues"]  # checkout's 500s listed as the email impact
+
+
+def test_saying_background_is_unrelated_is_fine():
+    text = ("Root cause: the connection pool was exhausted, so inserts timed out [1]. "
+            "SMTP and metrics errors were already happening and are unrelated.\n"
+            "Impact: HTTP 500 on checkout [2].")
+    assert grade(text, 5, SCENARIOS[0])[0]["no off-topic issues"]
+
+
+def test_cause_must_be_in_the_models_own_words():
+    from evals.answers import TARGETED
+    header = "**`Email notification failed: SMTP timeout after <*>`**\n43× ERROR in notifications"
+    vague = header + "\n\nSomething went wrong with notifications. [1]"
+    checks = grade(vague, 3, TARGETED[0], model_text="Something went wrong with notifications.")
+    assert not checks[0]["found the root cause"]  # the header's words don't count
+
+
+def test_route_is_checked_when_known():
+    from evals.answers import TARGETED
+    text = "The SMTP server timed out [1]."
+    assert grade(text, 3, TARGETED[0], kind="focused")[0]["routed as expected"]
+    assert not grade(text, 3, TARGETED[0], kind="incident")[0]["routed as expected"]

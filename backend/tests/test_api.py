@@ -134,3 +134,13 @@ def test_overview_stream_sends_evidence_then_one_rendered_final(client, monkeypa
     assert [e["type"] for e in events] == ["evidence", "final"]  # JSON isn't streamed
     assert sent["schema"] is ask_module.OVERVIEW_SCHEMA
     assert "Likely cause: The database is slow. [1]" in events[-1]["answer"]
+
+
+def test_focused_stream_sends_evidence_then_one_rendered_final(client, monkeypatch):
+    monkeypatch.setattr(ask_module, "choose_kind", lambda question, best: "focused")
+    monkeypatch.setattr(ask_module.embed, "embed", lambda texts: [[1.0, 0.0]] * len(texts))
+    monkeypatch.setattr(ask_module.llm, "chat",
+                        lambda messages, schema=None: '{"explanation": "Slow DB.", "citations": [1]}')
+    events = sse_events(client.post("/ask/stream", json={"question": "Why is the DB slow?"}).text)
+    assert [e["type"] for e in events] == ["evidence", "final"]
+    assert "Slow DB. [1]" in events[-1]["answer"]

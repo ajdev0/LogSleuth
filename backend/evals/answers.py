@@ -33,35 +33,47 @@ RESULTS = Path(__file__).resolve().parent / "results"
 
 # "cause" decides pass/fail. "impact" is scored separately, as a quality signal.
 # Each is a list of word groups; a group matches if the answer has ANY word in it.
+# Words from the generator's background noise. An incident answer that mentions
+# them (without saying they're unrelated) has pulled background into the story.
+BACKGROUND = ["smtp", "metrics", "inventory", "cache hit", "tls", "certificate", "slow query",
+              "rate limit", "push provider", "deprecated", "cleanup-sessions", "index refresh",
+              "stock sync"]
+
+# The checkout incident, for questions about something else: its 500s aren't their impact.
+CHECKOUT = ["checkout", "http 500", "500 error", "orders.insert", "connection pool"]
+
 SCENARIOS = [
-    {"incident": "db_timeout", "question": "Why did checkout fail?",
-     "cause": [["pool"], ["timeout", "timed out"]], "impact": [["500"]]},
-    {"incident": "payment_provider", "question": "Why did checkout fail?",
-     "cause": [["provider", "upstream"], ["timeout", "timed out"]], "impact": [["502"]]},
-    {"incident": "bad_config", "question": "Why did checkout fail?",
+    {"incident": "db_timeout", "question": "Why did checkout fail?", "route": "incident",
+     "cause": [["pool"], ["timeout", "timed out"]], "impact": [["500"]],
+     "off_topic": BACKGROUND},
+    {"incident": "payment_provider", "question": "Why did checkout fail?", "route": "incident",
+     "cause": [["provider", "upstream"], ["timeout", "timed out"]], "impact": [["502"]],
+     "off_topic": BACKGROUND},
+    {"incident": "bad_config", "question": "Why did checkout fail?", "route": "incident",
      "cause": [["payment_api_key", "api key", "config"], ["v2.3.1", "deploy"]],
-     "impact": [["401", "unauthorized"], ["500"]]},
+     "impact": [["401", "unauthorized"], ["500"]], "off_topic": BACKGROUND},
 ]
 
 # Targeted questions about BACKGROUND issues, asked while an incident is happening.
 # Incident-focused ranking pushes these down, so they test question relevance (RAG).
 TARGETED = [
-    {"incident": "db_timeout", "noise": 0.3,
+    {"incident": "db_timeout", "noise": 0.3, "route": "focused",
      "question": "Why are email notifications failing?",
-     "cause": [["smtp"], ["timeout", "timed out"]], "impact": []},
-    {"incident": "db_timeout", "noise": 0.3,
+     "cause": [["smtp"], ["timeout", "timed out"]], "impact": [], "off_topic": CHECKOUT},
+    {"incident": "db_timeout", "noise": 0.3, "route": "focused",
      "question": "When does the TLS certificate for static.example expire?",
-     "cause": [["14 days"]], "impact": []},
-    {"incident": "db_timeout", "noise": 0.3,
+     "cause": [["14 days"]], "impact": [], "off_topic": CHECKOUT},
+    {"incident": "db_timeout", "noise": 0.3, "route": "focused",
      "question": "Is the cleanup-sessions job running on time?",
-     "cause": [["cleanup"], ["30s", "30 s", "30 seconds", "expected"]], "impact": []},
+     "cause": [["cleanup"], ["30s", "30 s", "30 seconds", "expected"]], "impact": [],
+     "off_topic": CHECKOUT},
 ]
 
 # Overview questions: several independent problems. A good answer lists them,
 # most frequent first, and does NOT invent a cause-and-effect link between them.
 OVERVIEW = [
     # Low noise, so the second problem is clearly the second most frequent error.
-    {"incident": "two_unrelated", "noise": 0.1,
+    {"incident": "two_unrelated", "noise": 0.1, "route": "overview",
      "question": "What are the most frequent errors and what causes them?",
      "cause": [], "impact": [],
      # [more frequent problem, less frequent problem]
@@ -194,13 +206,18 @@ def wrong_order(low: str, problems: dict[str, list[str]], counts: dict[str, int]
 
 
 def grade(text: str, n_lines: int, scenario: dict, counts: dict[str, int] | None = None,
-          problems: list[dict] | None = None, warnings: list[str] = ()):
-    """problems (overview answers): per problem, its own evidence lines and those cited."""
+          problems: list[dict] | None = None, warnings: list[str] = (), model_text: str = "",
+          kind: str | None = None):
+    """problems (structured answers): per problem, its own evidence lines and those cited.
+    model_text (structured answers): the model's own words. The cause must be found
+    there, not in the header that code wrote from the log template."""
     low = text.lower()
-    missing_cause = _missing(low, scenario["cause"])
+    missing_cause = _missing((model_text or text).lower(), scenario["cause"])
     missing_impact = _missing(low, scenario["impact"])
     cites = [int(c) for c in CITATION.findall(text)]
     checks = {}
+    if kind and "route" in scenario:  # a wrong route explains most odd answers: check it first
+        checks["routed as expected"] = kind == scenario["route"]
     if scenario["cause"]:
         checks["found the root cause"] = not missing_cause
     if "unrelated" in scenario:
@@ -230,6 +247,12 @@ def grade(text: str, n_lines: int, scenario: dict, counts: dict[str, int] | None
         checks["no unsupported systemic claims"] = not claims
         for claim in claims:
             print(f"  unsupported claim: {claim!r}")
+    if "off_topic" in scenario:
+        # Same sentence test as above: saying an issue is unrelated is fine.
+        mentions = unsupported_claims(low, scenario["off_topic"])
+        checks["no off-topic issues"] = not mentions
+        for m in mentions:
+            print(f"  off-topic: {m!r}")
     if problems:
         uncited = [p["number"] for p in problems if not p["cited"]]
         checks["every problem cites a line"] = not uncited
@@ -254,7 +277,8 @@ def save_result(path: Path, scenario: dict, noise: float, result: ask.Answer, ch
         f.write(json.dumps({"incident": scenario["incident"], "noise": noise,
                             "question": scenario["question"], "answer": result.text,
                             "n_lines": len(result.lines), "counts": counts,
-                            "warnings": list(warnings),
+                            "warnings": list(warnings), "kind": result.kind,
+                            "model_text": result.model_text,
                             "problems": result.problems,
                             "checks": checks}) + "\n")
 
@@ -283,12 +307,13 @@ def main() -> int:
             warnings = true_warnings(con, s["problems"]) if "problems" in s else []
             con.close()
         checks, missing_cause, missing_impact = grade(result.text, len(result.lines), s, counts,
-                                                      result.problems, warnings)
+                                                      result.problems, warnings, result.model_text,
+                                                      result.kind)
         save_result(results, s, noise, result, checks, counts, warnings)
         ok = all(checks.values())
         passed += ok
         impact = "complete" if not missing_impact else f"missing {missing_impact}"
-        print(f"\n=== {s['incident']} / {s['question']} (noise {noise}): "
+        print(f"\n=== {s['incident']} / {s['question']} (noise {noise}, {result.kind}): "
               f"{'PASS' if ok else 'FAIL'} ({seconds:.0f}s), impact: {impact}")
         for name, value in checks.items():
             print(f"  {'✓' if value else '✗'} {name}")

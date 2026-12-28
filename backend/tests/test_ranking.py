@@ -50,3 +50,15 @@ def test_injection_lines_never_win_related_slots(monkeypatch):
     mail = issue("Email notification failed: SMTP timeout", "ERROR", 30, T0)
     monkeypatch.setattr(ask.embed, "embed", lambda texts: [[1.0, 0.0]] * len(texts))
     assert ask.relevant_issues("Are we sending email?", [attack, mail], 2) == [mail]
+
+
+def test_phase_labels_issues_by_when_they_started():
+    from logsleuth.ask import phase
+    assert phase(issue("cache low", "WARN", 50, T0), ONSET) == "background"
+    assert phase(issue("pool exhausted", "WARN", 5, ONSET - timedelta(seconds=90)), ONSET) \
+        == "started with the incident"
+    assert phase(issue("db timeout", "ERROR", 200, ONSET + timedelta(seconds=30)), ONSET) \
+        == "started with the incident"
+    assert phase(issue("disk alert", "WARN", 2, ONSET + timedelta(minutes=5)), ONSET) \
+        == "started after the incident began"
+    assert phase(issue("anything", "WARN", 2, T0), None) == ""
