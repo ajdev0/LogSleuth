@@ -72,6 +72,7 @@ npm run dev        # http://localhost:5173
 CLI examples:
 
 ```bash
+uv run --env-file .env logsleuth ingest app.log --workers 2   # faster on big files (default 1)
 uv run logsleuth issues
 uv run logsleuth search timeout --level error
 uv run logsleuth trace r-1c80317f
@@ -186,7 +187,7 @@ Python 3.12 · FastAPI · DuckDB · Drain3 · Ollama (`qwen3.5:4b`, `nomic-embed
 
 ```
 backend/
-  src/logsleuth/   parser, redactor, store, issues, ask, guard, prompt, llm, embed, api, cli
+  src/logsleuth/   parser, redactor, pipeline, store, issues, ask, guard, prompt, llm, embed, api, cli
   tests/           unit and API tests (no Ollama needed)
   benchmarks/      PII redaction and ingest speed benchmarks (CI quality gates)
   evals/           AI answer evals with planted incidents

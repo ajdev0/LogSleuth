@@ -17,7 +17,7 @@ LogSleuth v2: from a working demo to a lightweight, self-hosted product. One pul
 - [x] Fix the measured hotspots, one PR each where practical
   - [x] Bulk insert (#5)
   - [x] Cheaper detector prechecks (#6)
-- [ ] Optional workers: `--workers N` (default 1), after single-core work is done
+- [x] Optional workers: `--workers N` (default 1), after single-core work is done (#11)
 - [ ] Issues at ingest time: persisted Drain state and an incrementally updated `issues` table
 - [ ] Ingest dedupe by SHA-256, plus `--replace`
 
@@ -90,6 +90,18 @@ Upload:
 | 2026-12-28 | Bulk insert (#5) | 79.2 s | 7,580 | M1, 8 GB, 58% memory free |
 | 2026-12-28 | Cheaper detector prechecks (#6) | 52.2 s | 11,493 | M1, 8 GB, 48% memory free |
 
+### More workers
+
+Same 600,000-line file, M1 (4 fast and 4 slow cores), 8 GB, **on battery**, so compare these rows only with each other. All runs stored identical data.
+
+| Workers | Time | Speedup |
+|---|---|---|
+| 1 (default) | 85.8 s | |
+| 2 | 41.8 s | 2.1× |
+| 4 | 33.1 s | 2.6× |
+
+Each worker adds about 30 MB of memory. Beyond 2, reading and writing in the main process and the slower cores limit the gain.
+
 ### Where the time goes
 
 Measured 2026-12-28, before the bulk insert, on an M1 (8 GB, plugged in) with 50,000 benchmark lines, each stage timed alone. Full ingest: 15.5 s.
@@ -121,3 +133,4 @@ Insert speed didn't change as the table grew from 0 to 200k rows.
 | 2026-12-28 | #8 | Secret fields are dropped from cut-off JSON lines | 0 leaks in 238,379 random two-way splits |
 | 2026-12-28 | #9 | Pino log times are no longer masked as phone numbers | 49,727 false phone matches gone in 50k lines, nothing else changed |
 | 2026-12-28 | #10 | The Privacy Report counts values found only in the raw line | IP addresses counted in the 50k-line file: 0 → 55,084 |
+| 2026-12-28 | #11 | `--workers N` for ingest | 600k lines on battery: 85.8 s with 1 worker, 41.8 s with 2, 33.1 s with 4 |

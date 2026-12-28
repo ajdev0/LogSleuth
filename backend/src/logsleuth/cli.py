@@ -13,7 +13,8 @@ from logsleuth import store
 from logsleuth.ask import answer
 from logsleuth.guard import PromptBlocked
 from logsleuth.issues import build_issues
-from logsleuth.parser import parse_file
+from logsleuth.parser import read_lines
+from logsleuth.pipeline import Pipeline
 from logsleuth.prompt import format_line
 from logsleuth.redactor import Redactor
 
@@ -33,7 +34,9 @@ def _files(paths: list[Path]):
 
 
 @app.command()
-def ingest(paths: list[Path]):
+def ingest(paths: list[Path],
+           workers: Annotated[int, typer.Option(
+               min=1, help="Processes that parse and redact. More is faster on big files.")] = 1):
     """Parse, redact and store log files or folders."""
     # Load the key first: if it's missing we stop before reading any data.
     redactor = Redactor.from_env()
@@ -41,13 +44,13 @@ def ingest(paths: list[Path]):
     run_id = uuid.uuid4().hex[:12]
     files = list(_files(paths))
     total = 0
-    for f in files:
-        # Lazy pipeline: parse -> redact -> insert, one record at a time.
-        # Raw data never reaches the database, and memory stays flat.
-        n = store.insert_records(
-            con, (redactor.redact_record(r) for r in parse_file(f)), run_id)
-        typer.echo(f"{f.name}: {n} lines")
-        total += n
+    with Pipeline(redactor, workers) as pipeline:
+        for f in files:
+            # Lazy pipeline: parse -> redact -> insert, a batch at a time.
+            # Raw data never reaches the database, and memory stays flat.
+            n = store.insert_records(con, pipeline.run(read_lines(f), f.name), run_id)
+            typer.echo(f"{f.name}: {n} lines")
+            total += n
     store.record_run(con, run_id, [f.name for f in files], total, dict(redactor.counts))
     con.close()
     typer.echo(f"Run {run_id}: {total} lines stored. PII masked: {dict(redactor.counts)}")
