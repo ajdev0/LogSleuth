@@ -73,6 +73,7 @@ CLI examples:
 
 ```bash
 uv run --env-file .env logsleuth ingest app.log --workers 2   # faster on big files (default 1)
+uv run --env-file .env logsleuth ingest app.log --replace     # load a file again (files already loaded are skipped)
 uv run logsleuth issues
 uv run logsleuth search timeout --level error
 uv run logsleuth trace r-1c80317f
@@ -161,6 +162,7 @@ The principle: **code does the facts, the model explains**, and constraints are 
 - **Incident onset is a simple estimate** (first sighting of the biggest error issue). Slow-building or overlapping incidents can confuse it.
 - **Prompt-injection defenses reduce risk; they don't eliminate it.** The model gets no tools and can only write text, which limits the impact.
 - **The injection flags in the Privacy Report** use phrase matching and will miss reworded attacks.
+- **Duplicate files are recognized by their exact content.** A log that has grown since it was loaded counts as a new file, so its old lines are stored twice; LogSleuth prints a note when that may have happened.
 - **Issue clustering runs on demand.** The server remembers the result until new logs arrive; the first use after an ingest takes about 0.6 s for 600,000 lines. Continuous ingest will need issues grouped as lines arrive.
 - **Overview and focused answers don't stream.** The model replies in JSON (a schema enforced by Ollama) so code can write the counts and times; half-finished JSON isn't readable, so the evidence shows first and the whole answer appears when it's done.
 - **Routing depends on the onset estimate and on retrieval.** If the wrong issue is closest to the question, or nothing is background, the question gets the incident format.

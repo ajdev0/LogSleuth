@@ -8,7 +8,8 @@ from __future__ import annotations
 
 import json
 import os
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
+from contextlib import contextmanager
 from itertools import batched
 
 import duckdb
@@ -24,6 +25,10 @@ CREATE TABLE IF NOT EXISTS logs (
 CREATE TABLE IF NOT EXISTS runs (
     run_id VARCHAR PRIMARY KEY, started_at TIMESTAMPTZ DEFAULT now(),
     files VARCHAR, lines BIGINT, pii_counts VARCHAR
+);
+CREATE TABLE IF NOT EXISTS files (
+    sha256 VARCHAR PRIMARY KEY, name VARCHAR, run_id VARCHAR, lines BIGINT,
+    ingested_at TIMESTAMPTZ DEFAULT now()
 );
 """
 
@@ -71,6 +76,52 @@ def _insert_batch(con, batch: Iterable[LogRecord], run_id: str) -> int:
 def insert_records(con, records: Iterable[LogRecord], run_id: str, batch: int = 1000) -> int:
     """Insert records in batches, so memory stays flat. Returns how many were stored."""
     return sum(_insert_batch(con, b, run_id) for b in batched(records, batch))
+
+
+@contextmanager
+def transaction(con) -> Iterator[None]:
+    """All or nothing: if anything fails, or the user stops it, nothing is stored."""
+    con.execute("BEGIN")
+    try:
+        yield
+    except BaseException:
+        con.execute("ROLLBACK")
+        raise
+    con.execute("COMMIT")
+
+
+def find_file(con, sha256: str) -> dict | None:
+    """The ingested file with exactly this content, if there is one."""
+    row = con.execute("SELECT name, run_id, lines, ingested_at FROM files WHERE sha256 = ?",
+                      [sha256]).fetchone()
+    return dict(zip(("name", "run_id", "lines", "ingested_at"), row, strict=True)) if row else None
+
+
+def has_file_named(con, name: str) -> bool:
+    return con.execute("SELECT 1 FROM files WHERE name = ? LIMIT 1", [name]).fetchone() is not None
+
+
+def record_file(con, sha256: str, name: str, run_id: str, lines: int) -> None:
+    con.execute("INSERT INTO files (sha256, name, run_id, lines) VALUES (?, ?, ?, ?)",
+                [sha256, name, run_id, lines])
+
+
+def delete_file(con, sha256: str) -> bool:
+    """Delete a file's lines and its fingerprint. Returns False, deleting nothing, if unsafe.
+
+    Lines only know their file's name and run. If the number stored under those isn't
+    exactly this file's, another file of the same name is mixed in (a/app.log and
+    b/app.log loaded together), and deleting would take its lines too.
+    """
+    file = find_file(con, sha256)
+    mine = [file["run_id"], file["name"]]
+    stored = con.execute("SELECT count(*) FROM logs WHERE run_id = ? AND source = ?",
+                         mine).fetchone()[0]
+    if stored != file["lines"]:
+        return False
+    con.execute("DELETE FROM logs WHERE run_id = ? AND source = ?", mine)
+    con.execute("DELETE FROM files WHERE sha256 = ?", [sha256])
+    return True
 
 
 def record_run(con, run_id: str, files: list[str], lines: int, counts: dict) -> None:

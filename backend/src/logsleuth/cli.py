@@ -3,6 +3,7 @@
 A thin layer: all logic lives in parser, redactor and store, which the API
 uses too, so behavior is identical in the CLI and the web UI.
 """
+import hashlib
 import uuid
 from pathlib import Path
 from typing import Annotated
@@ -33,27 +34,68 @@ def _files(paths: list[Path]):
             yield p
 
 
+def _sha256(path: Path) -> str:
+    with path.open("rb") as f:
+        return hashlib.file_digest(f, "sha256").hexdigest()
+
+
+def _ingest_file(con, pipeline: Pipeline, path: Path, run_id: str, replace: bool) -> int | None:
+    """Store one file, or nothing at all if it fails. Returns its line count, None if skipped."""
+    sha256 = _sha256(path)
+    before = store.find_file(con, sha256)
+    if before and (not replace or before["run_id"] == run_id):
+        typer.echo(f"{path.name}: skipped, the same content was already ingested as "
+                   f"{before['name']} on {before['ingested_at']:%Y-%m-%d %H:%M}. "
+                   "Use --replace to ingest it again.")
+        return None
+    if not before and store.has_file_named(con, path.name):
+        typer.echo(f"{path.name}: note: a file with this name but other content was ingested "
+                   "before. If this is the same log with new lines, its old lines are now "
+                   "stored twice.")
+    with store.transaction(con):
+        if before and not store.delete_file(con, sha256):
+            typer.echo(f"{path.name}: not replaced, because another file with the same name was "
+                       "ingested together with it and their lines can't be told apart.")
+            return None
+        # Lazy pipeline: parse -> redact -> insert, a batch at a time.
+        # Raw data never reaches the database, and memory stays flat.
+        n = store.insert_records(con, pipeline.run(read_lines(path), path.name), run_id)
+        if n:  # empty files all have the same content, so don't remember them
+            store.record_file(con, sha256, path.name, run_id, n)
+    typer.echo(f"{path.name}: {n} lines{' (replaced)' if before else ''}")
+    return n
+
+
 @app.command()
 def ingest(paths: list[Path],
            workers: Annotated[int, typer.Option(
-               min=1, help="Processes that parse and redact. More is faster on big files.")] = 1):
-    """Parse, redact and store log files or folders."""
+               min=1, help="Processes that parse and redact. More is faster on big files.")] = 1,
+           replace: Annotated[bool, typer.Option(
+               "--replace", help="Ingest files again that were already ingested, "
+                                 "replacing their lines.")] = False):
+    """Parse, redact and store log files or folders. Files already ingested are skipped."""
     # Load the key first: if it's missing we stop before reading any data.
     redactor = Redactor.from_env()
     con = store.connect()
     run_id = uuid.uuid4().hex[:12]
-    files = list(_files(paths))
-    total = 0
-    with Pipeline(redactor, workers) as pipeline:
-        for f in files:
-            # Lazy pipeline: parse -> redact -> insert, a batch at a time.
-            # Raw data never reaches the database, and memory stays flat.
-            n = store.insert_records(con, pipeline.run(read_lines(f), f.name), run_id)
-            typer.echo(f"{f.name}: {n} lines")
-            total += n
-    store.record_run(con, run_id, [f.name for f in files], total, dict(redactor.counts))
-    con.close()
-    typer.echo(f"Run {run_id}: {total} lines stored. PII masked: {dict(redactor.counts)}")
+    done, total, counts = [], 0, {}
+    try:
+        with Pipeline(redactor, workers) as pipeline:
+            for f in _files(paths):
+                n = _ingest_file(con, pipeline, f, run_id, replace)
+                if n is not None:
+                    done.append(f.name)
+                    total += n
+                    counts = dict(redactor.counts)  # only of files that were stored
+    finally:
+        # Also when a later file fails: the files before it are stored and need their run.
+        if done:
+            store.record_run(con, run_id, done, total, counts)
+        con.close()
+    if done:
+        typer.echo(f"Run {run_id}: {total} lines stored. PII masked: {counts}")
+    else:
+        typer.echo("Nothing new to ingest.")
 
 
 @app.command()

@@ -19,7 +19,7 @@ LogSleuth v2: from a working demo to a lightweight, self-hosted product. One pul
   - [x] Cheaper detector prechecks (#6)
 - [x] Optional workers: `--workers N` (default 1), after single-core work is done (#11)
 - [x] Issues grouped once and reused until the logs change (#12). This replaces "issues at ingest time", moved to Phase 3: grouping takes about 0.6 s on 600,000 lines, against 17–40 s for the AI's answer, so a table would not pay off yet
-- [ ] Ingest dedupe by SHA-256, plus `--replace`
+- [x] Ingest dedupe by SHA-256, plus `--replace` (#13)
 
 Bugs found along the way:
 
@@ -136,3 +136,4 @@ Insert speed didn't change as the table grew from 0 to 200k rows.
 | 2026-12-28 | #10 | The Privacy Report counts values found only in the raw line | IP addresses counted in the 50k-line file: 0 → 55,084 |
 | 2026-12-28 | #11 | `--workers N` for ingest | 600k lines on battery: 85.8 s with 1 worker, 41.8 s with 2, 33.1 s with 4 |
 | 2026-12-28 | #12 | Issues are grouped once and reused until the logs change; the issues table moves to Phase 3 | Issues page on 600k lines, repeat loads: 570 ms → 20 ms |
+| 2026-12-28 | #13 | Files already ingested are skipped; `--replace` loads them again; each file is stored completely or not at all | skipping a 285 MB file: 0.7 s |
