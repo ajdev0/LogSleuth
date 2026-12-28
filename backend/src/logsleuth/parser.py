@@ -59,14 +59,17 @@ def _drop_secrets(value):
 
 
 def _ts(value) -> datetime | None:
-    if isinstance(value, (int, float)):
-        # Epoch time: milliseconds (Pino, JavaScript) if huge, otherwise seconds.
-        seconds = value / 1000 if value > 1e11 else value
-        return datetime.fromtimestamp(seconds, tz=UTC)
     try:
-        return datetime.fromisoformat(value)  # Python 3.11+ handles "Z" and nanoseconds
-    except (TypeError, ValueError):
-        return None
+        if isinstance(value, (int, float)):
+            # Epoch time: milliseconds (Pino, JavaScript) if huge, otherwise seconds.
+            seconds = value / 1000 if value > 1e11 else value
+            return datetime.fromtimestamp(seconds, tz=UTC)
+        ts = datetime.fromisoformat(value)  # Python 3.11+ handles "Z" and nanoseconds
+        offset = ts.utcoffset()
+        # DuckDB can't read offsets with fractions of a second.
+        return ts.astimezone(UTC) if offset and offset.microseconds else ts
+    except (TypeError, ValueError, OverflowError, OSError):
+        return None  # not a time, or one no calendar can hold (NaN, 1e300)
 
 
 def _level(value) -> str | None:
@@ -96,6 +99,10 @@ def _parse_json(body: str, source: str) -> LogRecord | None:
         return None
     if not isinstance(d, dict):
         return None
+    if "\\ud" in body or "\\uD" in body:
+        # Half of a two-part character (a lone surrogate, e.g. from a cut-off emoji)
+        # is not valid text and can't be stored: replace it with "?".
+        d = json.loads(json.dumps(d, ensure_ascii=False).encode(errors="replace"))
     d = _drop_secrets(d)
     req = d.get("req") if isinstance(d.get("req"), dict) else {}
     res = d.get("res") if isinstance(d.get("res"), dict) else {}
@@ -123,6 +130,11 @@ def _parse_json(body: str, source: str) -> LogRecord | None:
     )
 
 
+# Stored instead of a JSON line that is too big to read. Its secret fields can't be
+# found and dropped, so the content itself must not be stored.
+UNREADABLE = "[line not stored: its JSON is nested too deeply or has a number that is too long]"
+
+
 def parse_line(line: str, source: str) -> LogRecord:
     """Parse one line. Strips a Docker prefix, then tries JSON, then plain text."""
     line = line.rstrip("\n")
@@ -132,7 +144,11 @@ def parse_line(line: str, source: str) -> LogRecord:
         outer_ts, body = _ts(m["ts"]), m["rest"]
 
     if body.lstrip().startswith("{"):
-        rec = _parse_json(body, source)
+        try:
+            rec = _parse_json(body, source)
+        except (RecursionError, ValueError):
+            return LogRecord(outer_ts, Path(source).stem, None, None,
+                             UNREADABLE, UNREADABLE, source)
         if rec:
             rec.ts = rec.ts or outer_ts
             return rec
