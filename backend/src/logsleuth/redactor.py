@@ -36,33 +36,51 @@ class Detector:
     pattern: re.Pattern
     priority: int  # wins over lower-priority detectors when matches overlap
     validate: Callable[[str], bool] | None = None
+    # Every match contains one of these (lowercase). If none is in the line, the regex
+    # can't match, so it's skipped: a substring check is far cheaper than a regex.
+    needs: tuple[str, ...] = ()
 
 
+# Speed: these run on every line. Python's regex engine is slow when a pattern starts
+# with a "not after" check, because it tries that at every character. So the number
+# patterns first test for the character a match must start with. Matches are the same;
+# test_redactor.py compares them with the plain versions on random text.
 DETECTORS = [
-    Detector("jwt", re.compile(r"\beyJ[\w-]+\.[\w-]+\.[\w-]+"), 100),
+    Detector("jwt", re.compile(r"\beyJ[\w-]+\.[\w-]+\.[\w-]+"), 100,
+             needs=("eyj",)),
     Detector("api_key", re.compile(
-        r"\b(?:AKIA[0-9A-Z]{16}|(?:sk|pk|api|key)[_-][A-Za-z0-9_-]{16,})\b"), 90),
-    Detector("email", re.compile(r"\b[\w.+-]+@[\w-]+(?:\.[\w-]+)+\b"), 80),
-        # Precise location is personal data (it can reveal home or work). Matches a
+        r"\b(?:AKIA[0-9A-Z]{16}|(?:sk|pk|api|key)[_-][A-Za-z0-9_-]{16,})\b"), 90,
+             needs=("akia", "sk_", "sk-", "pk_", "pk-", "api_", "api-", "key_", "key-")),
+    Detector("email", re.compile(r"\b[\w.+-]+@[\w-]+(?:\.[\w-]+)+\b"), 80, needs=("@",)),
+    # Precise location is personal data (it can reveal home or work). Matches a
     # decimal after location keys, in query strings (lat=24.7) and JSON ("lat":24.7).
     # Priority above cards and phones, which long coordinates were mistaken for.
     Detector("geo", re.compile(
-        r'(?i)\b(?:lat|latitude|lng|lon|long|longitude)"?\s*[=:]\s*(?P<v>-?\d{1,3}\.\d+)'), 75),
+        r'(?i)\b(?:lat|latitude|lng|lon|long|longitude)"?\s*[=:]\s*(?P<v>-?\d{1,3}\.\d+)'), 75,
+             needs=("lat", "lng", "lon")),
     # Real cards start with 2-6 (issuer prefix) and are never preceded by "+";
     # this stops phone numbers like 001-564-217-0805 being labeled as cards.
-    Detector("credit_card", re.compile(r"(?<![\d+])[2-6](?:[ -]?\d){12,18}(?!\d)"), 70,
+    Detector("credit_card", re.compile(r"[2-6](?<![\d+][2-6])(?:[ -]?\d){12,18}(?!\d)"), 70,
              lambda s: luhn_ok(re.sub(r"\D", "", s))),
-    Detector("national_id", re.compile(r"(?<!\d)[12]\d{9}(?!\d)"), 65, luhn_ok),
+    Detector("national_id", re.compile(r"[12](?<!\d[12])\d{9}(?!\d)"), 65, luhn_ok),
     Detector("ip", re.compile(
-        r"(?<![\d.])(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}"
+        r"(?=\d{1,3}\.\d)(?<![\d.])(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}"
         r"(?:25[0-5]|2[0-4]\d|1?\d?\d)(?![\d.])"), 60),
     # Not after "-" and at least 9 digits: keeps request IDs like r-47378190
     # intact, otherwise request tracing across services would break.
     Detector("phone", re.compile(
-        r"(?<![\w.-])(?:\+?\d{1,3}[ .-]?)?(?:\(\d{2,4}\)|\d{2,4})[ .-]?"
+        r"(?=[+(\d])(?<![\w.-])(?:\+?\d{1,3}[ .-]?)?(?:\(\d{2,4}\)|\d{2,4})[ .-]?"
         r"\d{3,4}[ .-]?\d{3,4}(?:\s?x\d{1,5})?(?![\w.])"), 50,
         lambda s: len(re.sub(r"\D", "", s.split("x")[0])) >= 9),
 ]
+
+
+def _may_match(det: Detector, lowered: str) -> bool:
+    # A plain loop: any() with a generator costs more than the checks themselves.
+    for part in det.needs:
+        if part in lowered:
+            return True
+    return not det.needs
 
 
 def find_spans(text: str) -> list[tuple[int, int, str]]:
@@ -72,7 +90,10 @@ def find_spans(text: str) -> list[tuple[int, int, str]]:
     higher-priority detector wins, so each value gets the right label.
     """
     found = []
+    lowered = text.lower()
     for det in DETECTORS:
+        if not _may_match(det, lowered):
+            continue
         for m in det.pattern.finditer(text):
             # A pattern with a named group "v" masks only that part (the value),
             # keeping context like "latitude=" readable.

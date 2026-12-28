@@ -1,4 +1,8 @@
-from logsleuth.redactor import Redactor
+import random
+import re
+from collections import Counter
+
+from logsleuth.redactor import DETECTORS, Redactor, _may_match
 
 KEY = b"test-key-0123456789abcdef"
 
@@ -53,3 +57,35 @@ def test_gps_coordinates_in_json():
     out = Redactor(KEY).redact('{"lat": 24.713612345678901, "lng":46.67534}')
     assert out.count("<geo:") == 2
     assert "<credit_card:" not in out
+
+
+# The same detectors written plainly, without the speed tricks in redactor.py.
+PLAIN = {
+    "credit_card": r"(?<![\d+])[2-6](?:[ -]?\d){12,18}(?!\d)",
+    "national_id": r"(?<!\d)[12]\d{9}(?!\d)",
+    "ip": r"(?<![\d.])(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}"
+          r"(?:25[0-5]|2[0-4]\d|1?\d?\d)(?![\d.])",
+    "phone": r"(?<![\w.-])(?:\+?\d{1,3}[ .-]?)?(?:\(\d{2,4}\)|\d{2,4})[ .-]?"
+             r"\d{3,4}[ .-]?\d{3,4}(?:\s?x\d{1,5})?(?![\w.])",
+}
+# Pieces that build values, near-misses and awkward neighbors when joined at random.
+PIECES = [*"0123456789" * 2, *" .-+()x_:=\"@\n", "a", "٣", "é", "K", "İ", "192.168.1.20", "255.255.",
+          "4111 1111 1111 1111", "4111111111111111", "1000000008", "+966512345678", "(011) 456",
+          "eyJ", "eyJhbGciOi.eyJzdWIi.sig-1", "AKIA", "AKIAABCDEFGHIJKLMNOP", "SK-", "sk-", "key_",
+          "abcdefghijklmnop1234", "ali@example.com", "LAT=", "lng\":", "Longitude: ", "24.7136"]
+
+
+def test_fast_detectors_match_exactly_what_the_plain_ones_do():
+    rng = random.Random(1)
+    matched = Counter()
+    for _ in range(20_000):
+        text = "".join(rng.choices(PIECES, k=rng.randint(1, 14)))
+        for det in DETECTORS:
+            spans = [m.span() for m in det.pattern.finditer(text)]
+            matched[det.kind] += bool(spans)
+            if det.kind in PLAIN:
+                assert spans == [m.span() for m in re.finditer(PLAIN[det.kind], text)], text
+            if spans:  # skipping this detector here would leak the value
+                assert _may_match(det, text.lower()), (det.kind, text)
+    # The random text must really exercise every detector, or the test proves nothing.
+    assert all(matched[det.kind] > 50 for det in DETECTORS), matched
