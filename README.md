@@ -26,7 +26,7 @@ LogSleuth is built for that constraint:
 | **PII redaction** | Keyed HMAC-SHA256 tokens: irreversible, but the same value always maps to the same token, so you can still trace one user across services |
 | **Issues** | Drain3 template mining turns thousands of lines into a few distinct problems with counts and first/last seen |
 | **Request tracing** | Follow one request ID across every service, with timing |
-| **Ask AI** | Incident questions ("Why did checkout fail?"): root cause, chain of events, user impact and next step, streamed word by word. Overview questions ("What are the most frequent errors?"): the top problems with counts and times written by code, and each cause from the model. All answers have clickable citations |
+| **Ask AI** | Picks the answer shape from the question (see below), with clickable citations |
 | **Privacy Report** | What was masked per run, plus log lines that look like prompt-injection attempts |
 | **Web UI + CLI** | React UI and a `logsleuth` command share the same backend logic |
 
@@ -141,6 +141,18 @@ Three planted incidents, each with a known root cause: DB connection-pool exhaus
 
 Grading checks for root-cause terms, valid citations, and that the planted prompt-injection line was ignored. Keyword grading is coarse; LLM-as-judge grading is on the roadmap.
 
+## How Ask AI picks the answer shape
+
+One routing function (`choose_kind` in `ask.py`, unit-tested with the eval questions) picks one of three formats. Each eval answer records the route it took, so when an answer looks odd, check the route first.
+
+| Shape | When | What the model sees and returns |
+|---|---|---|
+| **Incident** | "Why did checkout fail?" | Suspects ranked by severity and timing, each labeled *started with the incident* or *background*. Root cause, chain of events, impact and next step, streamed word by word |
+| **Overview** | "What are the most frequent errors?" | The top problems, counted, sorted (errors first) and merged by request ID in code. JSON reply with only each problem's cause and citations; code writes counts and times |
+| **Focused** | A question whose closest issue was already there before the incident ("Why are email notifications failing?") | Only that issue's lines, plus lines that share its request IDs. JSON reply with an explanation; citations are limited by the schema to those lines, so the model can't blame an incident it never sees |
+
+The principle: **code does the facts, the model explains**, and constraints are built in (what the model sees, what the schema allows) rather than asked for in the prompt.
+
 ## Known limitations
 
 - **Detectors are pattern-based.** Formats they don't know (names in free text, new ID formats, PII in other languages) can be missed. Presidio-style NER is on the roadmap.
@@ -149,7 +161,8 @@ Grading checks for root-cause terms, valid citations, and that the planted promp
 - **Prompt-injection defenses reduce risk; they don't eliminate it.** The model gets no tools and can only write text, which limits the impact.
 - **The injection flags in the Privacy Report** use phrase matching and will miss reworded attacks.
 - **Issue clustering runs on demand,** which is fine for thousands of lines but not millions.
-- **Overview answers don't stream.** The model replies in JSON (a schema enforced by Ollama) so code can write the counts and times; half-finished JSON isn't readable, so the evidence shows first and the whole answer appears when it's done.
+- **Overview and focused answers don't stream.** The model replies in JSON (a schema enforced by Ollama) so code can write the counts and times; half-finished JSON isn't readable, so the evidence shows first and the whole answer appears when it's done.
+- **Routing depends on the onset estimate and on retrieval.** If the wrong issue is closest to the question, or nothing is background, the question gets the incident format.
 - **Overview questions are recognized by phrases** ("most frequent", "top errors", "summary"…). Other wordings get the incident format.
 - **Single-user design.** No login yet, and a long AI request holds a database connection.
 

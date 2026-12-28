@@ -103,7 +103,7 @@ def test_overview_ranks_errors_before_more_frequent_warnings(monkeypatch):
         for k in range(n):
             con.execute("INSERT INTO logs VALUES (now(), 'svc', ?, ?, ?, '', 'x', 'r')",
                         [level, f"r-{msg[:3]}{k}", msg])
-    suspects = ask.gather_context(con, "What are the most frequent errors?")[0]
+    suspects = ask.gather_context(con, "What are the most frequent errors?")[1]
     assert [(i.level, i.count) for i in suspects] == [("ERROR", 3), ("WARN", 9)]
 
 
@@ -118,10 +118,10 @@ def test_overview_evidence_is_counted_and_merged_in_code(monkeypatch):
         con.execute("INSERT INTO logs VALUES (now(), 'maps', 'ERROR', ?, 'Quota exceeded', '', 'x', 'r')",
                     [f"r-m{n}"])
     monkeypatch.setattr(ask.embed, "embed", lambda texts: pytest.fail("overview needs no search"))
-    suspects, related, lines = ask.gather_context(con, "What are the most frequent errors?")
+    kind, suspects, related, lines, onset = ask.gather_context(con, "What are the most frequent errors?")
     assert [(i.template, i.count) for i in suspects] == [("SMS gateway returned 503", 5),
                                                          ("Quota exceeded", 2)]
-    assert related == []
+    assert kind == "overview" and related == [] and onset is None
     assert any(row[1] == "gateway" for row in lines)  # the duplicate's example shows the impact
 
 
@@ -172,3 +172,133 @@ def test_schema_is_sent_to_ollama_only_when_given():
     from logsleuth import llm
     assert "format" not in llm._payload("m", [], False, False)
     assert llm._payload("m", [], False, False, schema={"type": "object"})["format"] == {"type": "object"}
+
+
+def test_incident_prompt_labels_issues_and_shows_their_lines():
+    onset = datetime(2026, 12, 1, 14, 40, tzinfo=UTC)
+    rows = [(onset, "checkout-api", "ERROR", "DB timeout"), (onset, "notifications", "ERROR", "SMTP")]
+    db = Issue("DB timeout", "ERROR", 300, {"checkout-api"}, onset, onset,
+               examples=[rows[0]], last_example=rows[0], phase="started with the incident")
+    smtp = Issue("SMTP", "ERROR", 40, {"notifications"}, onset, onset,
+                 examples=[rows[1]], last_example=rows[1], phase="background")
+    system, user = build_messages("Why did checkout fail?", [db, smtp], [], rows, onset)
+    assert "estimated incident start 12-01 14:40:00 UTC" in user["content"]
+    assert "- (started with the incident) 300x ERROR [checkout-api]" in user["content"]
+    assert "- (background) 40x ERROR [notifications]" in user["content"]
+    assert "its lines: [1]" in user["content"] and "its lines: [2]" in user["content"]
+    assert "leave them out of the chain of events" in system["content"]
+    assert "Never give another problem's errors as its impact" in system["content"]
+
+
+def test_overview_prompt_is_unchanged_by_incident_labels():
+    user = build_messages("What are the top errors?", [], [], [])[1]["content"]
+    system = build_messages("What are the top errors?", [], [], [])[0]["content"]
+    assert "estimated incident start" not in user and "background" not in system
+
+
+# --- Routing: the one function that picks the answer format ----------------------
+
+@pytest.mark.parametrize("question, best_phase, kind", [
+    ("Why did checkout fail?", "started with the incident", "incident"),
+    ("Why are email notifications failing?", "background", "focused"),
+    ("When does the TLS certificate for static.example expire?", "background", "focused"),
+    ("Is the cleanup-sessions job running on time?", "background", "focused"),
+    ("What are the most frequent errors and what causes them?", "background", "overview"),
+    ("Why did checkout fail?", "", "incident"),  # no incident found: nothing is background
+])
+def test_router_picks_the_format_for_each_eval_question(question, best_phase, kind):
+    from logsleuth.ask import choose_kind
+    best = Issue("closest issue", "ERROR", 5, phase=best_phase)
+    assert choose_kind(question, best) == kind
+
+
+def test_router_falls_back_to_incident_without_search():
+    from logsleuth.ask import choose_kind
+    assert choose_kind("Why are email notifications failing?", None) == "incident"
+
+
+def _incident_db():
+    """SMTP failing from 14:30 (background); checkout DB timeouts from 14:40 (incident)."""
+    from logsleuth import store
+    con = store.connect(":memory:")
+    t = datetime(2026, 12, 1, 14, 30, tzinfo=UTC)
+    rows = [(t + timedelta(seconds=30 * k), "notifications", "ERROR", f"bg-{k}",
+             "Email notification failed: SMTP timeout after 5s") for k in range(6)]
+    for k in range(20):
+        ts, rid = t + timedelta(minutes=10, seconds=k), f"r-{k}"
+        rows += [(ts, "checkout-api", "ERROR", rid, "DB timeout after 5000ms on orders.insert"),
+                 (ts, "gateway", "ERROR", rid, f"POST /api/checkout 500 req={rid}")]
+    for r in rows:
+        con.execute("INSERT INTO logs VALUES (?, ?, ?, ?, ?, '', 'x', 'r')", list(r))
+    return con
+
+
+def _embed_by_word(word):
+    """Fake embeddings: texts containing `word` point one way, everything else another."""
+    return lambda texts: [[1.0, 0.0] if word in t.lower() else [0.0, 1.0] for t in texts]
+
+
+def test_focused_evidence_never_shows_the_incident(monkeypatch):
+    from logsleuth import ask
+    monkeypatch.setattr(ask.embed, "embed", _embed_by_word("smtp"))
+    p = ask.prepare(_incident_db(), "Why is SMTP timing out?")
+    assert p.kind == "focused"
+    assert {row[1] for row in p.lines} == {"notifications"}
+    prompt = " ".join(m["content"] for m in p.messages)
+    assert "THE ISSUE THE QUESTION IS ABOUT" in prompt
+    assert "DB timeout" not in prompt and "500" not in prompt and "INCIDENT" not in prompt
+
+
+def test_focused_evidence_includes_lines_from_the_same_requests(monkeypatch):
+    from logsleuth import ask, store
+    con = store.connect(":memory:")
+    t = datetime(2026, 12, 1, 14, 30, tzinfo=UTC)
+    for k in range(5):  # background warning whose requests also failed at the gateway
+        ts = t + timedelta(seconds=k)
+        con.execute("INSERT INTO logs VALUES (?, 'cache', 'WARN', ?, 'Cache miss storm', '', 'x', 'r')",
+                    [ts, f"r-c{k}"])
+        con.execute("INSERT INTO logs VALUES (?, 'gateway', 'INFO', ?, 'GET /api/x 200', '', 'x', 'r')",
+                    [ts, f"r-c{k}"])
+    for k in range(20):
+        con.execute("INSERT INTO logs VALUES (?, 'api', 'ERROR', ?, 'DB timeout', '', 'x', 'r')",
+                    [t + timedelta(minutes=10, seconds=k), f"r-d{k}"])
+    monkeypatch.setattr(ask.embed, "embed", _embed_by_word("cache"))
+    p = ask.prepare(con, "Why the cache misses?")
+    assert p.kind == "focused"
+    assert any(row[1] == "gateway" for row in p.lines)  # linked by request ID
+    assert not any(row[1] == "api" for row in p.lines)  # the unlinked incident stays out
+
+
+def test_incident_questions_keep_the_incident_format(monkeypatch):
+    from logsleuth import ask
+    monkeypatch.setattr(ask.embed, "embed", _embed_by_word("checkout"))
+    p = ask.prepare(_incident_db(), "Why did checkout fail?")
+    assert p.kind == "incident"
+    assert "INCIDENT SUSPECTS" in p.messages[1]["content"]
+
+
+def test_focused_schema_only_allows_the_lines_shown():
+    from logsleuth.ask import focused_schema
+    items = focused_schema([1, 2, 3])["properties"]["citations"]
+    assert items["items"]["enum"] == [1, 2, 3] and items["minItems"] == 1
+
+
+def test_focused_answer_takes_facts_from_code():
+    from logsleuth.ask import render_focused
+    t = datetime(2026, 12, 1, 14, 30, 5, tzinfo=UTC)
+    smtp = Issue("Email notification failed: SMTP timeout after <*>", "ERROR", 43,
+                 {"notifications"}, t, t + timedelta(minutes=13), phase="background")
+    lines = [(t, "notifications", "ERROR", "SMTP timeout")] * 3
+    reply = '{"explanation": "The SMTP server does not answer in time.", "citations": [2, 9]}'
+    text, problems, words = render_focused(smtp, lines, t + timedelta(minutes=10), reply)
+    assert "43× ERROR in notifications, first seen 12-01 14:30:05" in text
+    assert "Background: already happening since 12-01 14:30:05, before the incident that started 12-01 14:40:05" in text
+    assert text.endswith("The SMTP server does not answer in time. [2]")  # 9 isn't a line: dropped
+    assert problems == [{"number": 1, "own": [1, 2, 3], "cited": [2]}]
+    assert words == "The SMTP server does not answer in time."
+
+
+def test_focused_answer_survives_a_broken_reply():
+    from logsleuth.ask import render_focused
+    text, problems, _ = render_focused(Issue("x", "ERROR", 1, {"a"}), [()], None, "oops")
+    assert "The model gave no explanation." in text and problems[0]["cited"] == []

@@ -24,13 +24,22 @@ Rules:
 # a single clear format better than it chooses between two.
 FORMATS = {
     "incident": ("Be concise: root cause first, then the chain of events, then the user-facing "
-                 "impact (for example HTTP status codes), then one suggested next step."),
+                 "impact (for example HTTP status codes), then one suggested next step. Issues "
+                 "marked background were already happening before the incident: leave them out "
+                 "of the chain of events unless the question is about them. The impact must come "
+                 "from the problem you are explaining: its own lines, or lines the logs link to "
+                 "it. Never give another problem's errors as its impact."),
     # Counts, times and order are written by code; the model only explains (as JSON).
     "overview": ("For each numbered problem in ALL PROBLEMS, give its likely cause in one or two "
                  "sentences, based only on that problem's own log lines (listed with it), and cite "
                  "at least one of those lines. Don't repeat counts or times: the user sees them "
                  'already. Reply in JSON: {"problems": [{"number": 1, "cause": "...", '
                  '"citations": [5, 6]}]}'),
+    # A question about one background issue. Code shows only that issue (and lines
+    # from the same requests), writes its count and times, and limits the citations.
+    "focused": ("Answer the question about the issue shown, in two or three sentences, using only "
+                "its log lines. Don't repeat its count or times: the user sees them already. "
+                'Reply in JSON: {"explanation": "...", "citations": [1]}'),
 }
 
 _OVERVIEW = re.compile(
@@ -63,8 +72,9 @@ def format_line(row: tuple) -> str:
 
 
 def format_issue(i: Issue) -> str:
-    """One issue with its count, when it first and last appeared, and its duplicates."""
-    text = (f"- {i.count}x {i.level} [{', '.join(sorted(i.services))}] "
+    """One issue with its count, when it started and ended, and its duplicates."""
+    label = f"({i.phase}) " if i.phase else ""
+    text = (f"- {label}{i.count}x {i.level} [{', '.join(sorted(i.services))}] "
             f"first seen {stamp(i.first_seen)}, last seen {stamp(i.last_seen)}: {i.template}")
     for d in i.also_seen_in:
         text += (f"\n  same requests also logged by [{', '.join(sorted(d.services))}] "
@@ -91,21 +101,36 @@ def _numbered(issues: list[Issue], lines: list[tuple]) -> str:
                      for n, i in enumerate(issues, 1)) or "(none)"
 
 
+def _with_lines(issues: list[Issue], lines: list[tuple]) -> str:
+    """Incident lists: each issue followed by the evidence lines that are its own."""
+    return "\n".join(f"{format_issue(i)}\n  its lines: "
+                     f"{''.join(f'[{k}]' for k in own_lines(i, lines)) or '(none)'}"
+                     for i in issues) or "(none)"
+
+
 def build_messages(question: str, suspects: list[Issue], related: list[Issue],
-                   lines: list[tuple]) -> list[dict]:
-    """System rules + wrapped log evidence + the user's question."""
+                   lines: list[tuple], onset: datetime | None = None,
+                   kind: str | None = None) -> list[dict]:
+    """System rules + wrapped log evidence + the user's question.
+
+    kind is the answer format chosen by the router; it defaults to what the
+    question's wording says (overview or incident).
+    """
     tag = f"logs-{secrets.token_hex(4)}"  # random per request, so it can't be faked
     open_, close = f"<{tag}>", f"</{tag}>"
-    kind = question_kind(question)
-    suspect_text = "\n".join(format_issue(i) for i in suspects) or "(none)"
-    related_text = "\n".join(format_issue(i) for i in related) or "(none)"
+    kind = kind or question_kind(question)
     line_text = "\n".join(f"[{n}] {format_line(r)}" for n, r in enumerate(lines, 1))
-    if kind == "overview":
+    if kind == "focused":
+        # Only the issue asked about: the incident isn't shown, so it can't be blamed.
+        issue_text = f"THE ISSUE THE QUESTION IS ABOUT:\n{_with_lines(suspects, lines)}"
+    elif kind == "overview":
         issue_text = ("ALL PROBLEMS, MOST FREQUENT FIRST (the number before x is the total count):\n"
                       f"{_numbered(suspects, lines)}")
     else:
-        issue_text = (f"INCIDENT SUSPECTS (by severity and timing):\n{suspect_text}\n\n"
-                      f"RELATED TO THE QUESTION:\n{related_text}")
+        start = f"; estimated incident start {stamp(onset)} UTC" if onset else ""
+        issue_text = (f"INCIDENT SUSPECTS (by severity and timing{start}):\n"
+                      f"{_with_lines(suspects, lines)}\n\n"
+                      f"RELATED TO THE QUESTION:\n{_with_lines(related, lines)}")
     data = f"{open_}\n{issue_text}\n\nLOG LINES:\n{line_text}\n{close}"
     system = SYSTEM.format(open=open_, close=close, format=FORMATS[kind])
     return [
