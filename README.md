@@ -126,6 +126,7 @@ All numbers come from scripts in this repo, run on demo data with planted incide
 | Email | 2,000 | 0 | 100% |
 | IP address | 2,000 | 0 | 100% |
 | Phone | 1,781 | 0 | 100% |
+| Location (coordinates) | 1,000 | 0 | 100% |
 
 4 phone numbers were masked but labeled as national IDs (both pass the same checksum), and 1 value was masked that wasn't planted. Demo data is cleaner than real logs, so treat these as an upper bound.
 

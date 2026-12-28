@@ -27,6 +27,8 @@ Bugs found along the way:
 - [x] The Privacy Report counted only values found in `message`, not those only in `raw` (#10)
 - [x] The `time` field in raw Pino lines was masked as a phone number (#9)
 - [x] Cut-off JSON lines were kept as plain text, so their secret fields were not dropped (#8). Still open: the middle piece of a secret split into three or more pieces
+- [x] Coordinates in quotes (`"lat": "24.7"`) were not masked (#16)
+- [ ] Parts of longer IDs are masked as card numbers, phone numbers or national IDs (no leak, but harder to read)
 
 **Done when:** the 600k-line benchmark ingests in under 60 seconds with 1 worker, the PII benchmark is unchanged, all evals still pass, and the perf benchmark runs in CI.
 
@@ -166,3 +168,4 @@ Insert speed didn't change as the table grew from 0 to 200k rows.
 | 2026-12-28 | #13 | Files already ingested are skipped; `--replace` loads them again; each file is stored completely or not at all | skipping a 285 MB file: 0.7 s |
 | 2026-12-28 | #14 | Phase 1 wrap-up: README, threat model, summary | 600k lines with 1 worker, plugged in: 49.2 s |
 | 2026-12-28 | #15 | Real 589,230-line file measured | 8 min 33 s → 2 min 7 s with 1 worker, 44 s with 4 |
+| 2026-12-28 | #16 | Quoted coordinates are masked; the PII benchmark now includes locations | locations leaked in the new benchmark: 488 of 1,000 → 0 |

@@ -130,3 +130,29 @@ def test_report_counts_plain_lines_once_and_repeated_values_each_time():
     r.redact_record(parse_line(
         "2026-12-01T14:30:00+00:00 INFO mail from=a@example.com to=b@example.com", "app.log"))
     assert r.counts == {"email": 2}
+
+
+@pytest.mark.parametrize("text", [
+    '{"lat": "24.713612", "lng":"46.675345"}',
+    '{"latitude": "24.7136123", "longitude": "46.675345678901234"}',  # looked like phone and card
+    r'{"body": "{\"lat\":\"24.713612\",\"lng\": 46.675345}"}',         # JSON inside a string
+    "{'lat': '24.713612', 'lon': 46.675345}",
+    'lat="24.713612" lng=\'-46.675345\'',
+    "lat=+24.713612&lng=46.675345",
+])
+def test_quoted_coordinates_are_masked_whole(text):
+    r = Redactor(KEY)
+    out = r.redact(text)
+    assert r.counts == {"geo": 2}
+    assert not re.search(r"\d\.|24|46", re.sub(r"<geo:\w+>", "", out)), out
+
+
+def test_a_coordinate_gets_the_same_token_with_and_without_quotes():
+    r = Redactor(KEY)
+    assert r.redact('"lat": "24.713612"').replace('"<', "<").replace('>"', ">") == \
+        r.redact('"lat": 24.713612')
+
+
+@pytest.mark.parametrize("text", ['{"flat": "24.7136"}', '{"latency": "24.7136"}', '{"lat": "north"}'])
+def test_similar_fields_are_not_coordinates(text):
+    assert Redactor(KEY).redact(text) == text
