@@ -180,7 +180,7 @@ One routing function (`choose_kind` in `ask.py`, unit-tested with the eval quest
 | Shape | When | What the model sees and returns |
 |---|---|---|
 | **Incident** | "Why did checkout fail?" | Suspects ranked by severity and timing, each labeled *started with the incident* or *background*. Root cause, chain of events, impact and next step, streamed word by word |
-| **Overview** | "What are the most frequent errors?" | The top problems, counted, sorted (errors first) and merged by request ID in code. JSON reply with only each problem's cause and citations; code writes counts and times |
+| **Overview** | "What are the most frequent errors?" | The top problems, counted, sorted (errors first) and merged by request ID in code. JSON reply with only each problem's cause and citations; code writes counts and times, and the examples show each value's real range |
 | **Focused** | A question whose closest issue was already there before the incident ("Why are email notifications failing?") | Only that issue's lines, plus lines that share its request IDs. JSON reply with an explanation; citations are limited by the schema to those lines, so the model can't blame an incident it never sees |
 
 The principle: **code does the facts, the model explains**, and constraints are built in (what the model sees, what the schema allows) rather than asked for in the prompt.
@@ -193,6 +193,7 @@ The principle: **code does the facts, the model explains**, and constraints are 
 - **Prompt-injection defenses reduce risk; they don't eliminate it.** The model gets no tools and can only write text, which limits the impact.
 - **The injection flags in the Privacy Report** use phrase matching and will miss reworded attacks.
 - **Duplicate files are recognized by their exact content.** A log that has grown since it was loaded counts as a new file, so its old lines are stored twice; LogSleuth prints a note when that may have happened.
+- **Guessed causes are recognized by phrases** ("high load", "memory leak"…). A warning appears when no log line shown mentions them; other wordings are missed.
 - **Issue clustering runs on demand.** The server remembers the result until new logs arrive; the first use after an ingest takes about 0.6 s for 600,000 lines. Continuous ingest will need issues grouped as lines arrive.
 - **Overview and focused answers don't stream.** The model replies in JSON (a schema enforced by Ollama) so code can write the counts and times; half-finished JSON isn't readable, so the evidence shows first and the whole answer appears when it's done.
 - **Routing depends on the onset estimate and on retrieval.** If the wrong issue is closest to the question, or nothing is background, the question gets the incident format.

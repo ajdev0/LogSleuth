@@ -42,7 +42,7 @@ Bugs found along the way:
 - On battery in Low Power Mode, the same ingest takes 79.9 s.
 - The middle piece of a secret split into three or more pieces can still be stored.
 - A log that has grown since it was loaded is stored again in full, with a note.
-- AI answers can describe the few example lines they see as if they were all of them, and sometimes add a guess.
+- AI answers can describe the few example lines they see as if they were all of them, and sometimes add a guess. (Fixed in #23.)
 - The issues table moved to Phase 3.
 
 ## Phase 2 · Upload in the dashboard + access control
@@ -190,4 +190,5 @@ Insert speed didn't change as the table grew from 0 to 200k rows.
 | 2026-12-29 | #20 | Every log line belongs to a project; `logsleuth migrate` moves older databases | migrating 600k lines: 0.4 s, data identical; ingest speed unchanged |
 | 2026-12-29 | #21 | Roles, `can()`, endpoints per project, project switcher, `create-project` | every project endpoint refuses people without a role |
 | 2026-12-29 | #22 | The AI never gets lines from another project; isolation test in CI | prompts unchanged; 30/30 answers, 6/6 retrieval |
+| 2026-12-29 | #23 | AI answers: real ranges, services in the right order, guesses flagged; stricter evals | 30/30 answers under stricter checks, 6/6 retrieval |
 | 2026-12-29 | #24 | Audit log of sign-ins, questions, uploads and access changes; ingest tokens | 11 new tests |
