@@ -24,6 +24,7 @@ from itertools import pairwise
 from pathlib import Path
 
 from logsleuth import ask, store
+from logsleuth.guard import guesses
 from logsleuth.issues import build_issues
 from logsleuth.parser import parse_file
 from logsleuth.redactor import Redactor
@@ -44,12 +45,15 @@ CHECKOUT = ["checkout", "http 500", "500 error", "orders.insert", "connection po
 
 SCENARIOS = [
     {"incident": "db_timeout", "question": "Why did checkout fail?", "route": "incident",
+     "chain": ["checkout-api", "gateway"],
      "cause": [["pool"], ["timeout", "timed out"]], "impact": [["500"]],
      "off_topic": BACKGROUND},
     {"incident": "payment_provider", "question": "Why did checkout fail?", "route": "incident",
+     "chain": ["checkout-api", "gateway"],
      "cause": [["provider", "upstream"], ["timeout", "timed out"]], "impact": [["502"]],
      "off_topic": BACKGROUND},
     {"incident": "bad_config", "question": "Why did checkout fail?", "route": "incident",
+     "chain": ["checkout-api", "gateway"],
      "cause": [["payment_api_key", "api key", "config"], ["v2.3.1", "deploy"]],
      "impact": [["401", "unauthorized"], ["500"]], "off_topic": BACKGROUND},
 ]
@@ -205,9 +209,32 @@ def wrong_order(low: str, problems: dict[str, list[str]], counts: dict[str, int]
             for (_, a), (_, b) in pairwise(mentioned) if rank(a) < rank(b)]
 
 
+RANGE = re.compile(r"(\d+)\s*(?:ms|s|seconds|%)?\s*(?:-|\u2013|to|and)\s*(\d+)\s*(?:ms|s\b|seconds|%)")
+
+
+def true_ranges(con) -> list[list[int]]:
+    """Lowest and highest of every value that varies, over all lines: [[40, 90], ...]."""
+    issues = build_issues(store.rows_for_issues(con, store.DEFAULT_PROJECT))
+    return [[int(low[0]), int(high[0])] for i in issues for _, low, high in i.measures.values()]
+
+
+def wrong_ranges(low: str, ranges: list[list[int]]) -> list[str]:
+    """Ranges in the answer that are not a real one, e.g. taken from the few examples."""
+    return [m.group() for m in RANGE.finditer(low)
+            if [int(m.group(1)), int(m.group(2))] not in ranges]
+
+
+def chain_out_of_order(low: str, order: list[str]) -> bool:
+    """True if the chain of events first names these services in another order."""
+    chain = re.split(r"chain of events", low, maxsplit=1)[-1]
+    chain = re.split(r"user-facing|next step", chain)[0]
+    first = [chain.find(name) for name in order if name in chain]
+    return first != sorted(first)
+
+
 def grade(text: str, n_lines: int, scenario: dict, counts: dict[str, int] | None = None,
           problems: list[dict] | None = None, warnings: list[str] = (), model_text: str = "",
-          kind: str | None = None):
+          kind: str | None = None, ranges: list[list[int]] | None = None):
     """problems (structured answers): per problem, its own evidence lines and those cited.
     model_text (structured answers): the model's own words. The cause must be found
     there, not in the header that code wrote from the log template."""
@@ -253,6 +280,15 @@ def grade(text: str, n_lines: int, scenario: dict, counts: dict[str, int] | None
         checks["no off-topic issues"] = not mentions
         for m in mentions:
             print(f"  off-topic: {m!r}")
+    if "chain" in scenario:
+        checks["chain of events in order"] = not chain_out_of_order(low, scenario["chain"])
+    # The generated logs never mention load, leaks or the network.
+    checks["no guessed causes"] = not guesses(model_text or text, "")
+    if ranges is not None:
+        invented = wrong_ranges((model_text or text).lower(), ranges)
+        checks["ranges are real"] = not invented
+        for item in invented:
+            print(f"  not a real range: {item!r}")
     if problems:
         uncited = [p["number"] for p in problems if not p["cited"]]
         checks["every problem cites a line"] = not uncited
@@ -270,14 +306,15 @@ def grade(text: str, n_lines: int, scenario: dict, counts: dict[str, int] | None
 
 
 def save_result(path: Path, scenario: dict, noise: float, result: ask.Answer, checks: dict,
-                counts: dict[str, int] | None = None, warnings: list[str] = ()):
+                counts: dict[str, int] | None = None, warnings: list[str] = (),
+                ranges: list[list[int]] | None = None):
     """Append one answer, with everything grade() needs to score it again."""
     path.parent.mkdir(exist_ok=True)
     with path.open("a") as f:
         f.write(json.dumps({"incident": scenario["incident"], "noise": noise,
                             "question": scenario["question"], "answer": result.text,
                             "n_lines": len(result.lines), "counts": counts,
-                            "warnings": list(warnings), "kind": result.kind,
+                            "warnings": list(warnings), "ranges": ranges, "kind": result.kind,
                             "model_text": result.model_text,
                             "problems": result.problems,
                             "checks": checks}) + "\n")
@@ -305,11 +342,12 @@ def main() -> int:
             seconds = time.time() - start
             counts = true_counts(con, s["problems"]) if "problems" in s else None
             warnings = true_warnings(con, s["problems"]) if "problems" in s else []
+            ranges = true_ranges(con)
             con.close()
         checks, missing_cause, missing_impact = grade(result.text, len(result.lines), s, counts,
                                                       result.problems, warnings, result.model_text,
-                                                      result.kind)
-        save_result(results, s, noise, result, checks, counts, warnings)
+                                                      result.kind, ranges)
+        save_result(results, s, noise, result, checks, counts, warnings, ranges)
         ok = all(checks.values())
         passed += ok
         impact = "complete" if not missing_impact else f"missing {missing_impact}"
