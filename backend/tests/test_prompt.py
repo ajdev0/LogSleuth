@@ -5,12 +5,13 @@ import pytest
 
 from evals.answers import OVERVIEW, SCENARIOS, TARGETED
 from logsleuth.guard import check_prompt
-from logsleuth.issues import Issue
+from logsleuth.issues import Issue, build_issues
 from logsleuth.prompt import (
     FORMATS,
     build_messages,
     format_issue,
     format_line,
+    issue_rows,
     question_kind,
 )
 
@@ -290,7 +291,9 @@ def test_focused_answer_takes_facts_from_code():
                  {"notifications"}, t, t + timedelta(minutes=13), phase="background")
     lines = [(t, "notifications", "ERROR", "SMTP timeout")] * 3
     reply = '{"explanation": "The SMTP server does not answer in time.", "citations": [2, 9]}'
+    smtp.measures = {("after", "s"): [43, (3.0, "3s"), (9.0, "9s")]}
     text, problems, words = render_focused(smtp, lines, t + timedelta(minutes=10), reply)
+    assert "Across all 43 lines: after 3s-9s" in text
     assert "43× ERROR in notifications, first seen 12-01 14:30:05" in text
     assert "Background: already happening since 12-01 14:30:05, before the incident that started 12-01 14:40:05" in text
     assert text.endswith("The SMTP server does not answer in time. [2]")  # 9 isn't a line: dropped
@@ -302,3 +305,18 @@ def test_focused_answer_survives_a_broken_reply():
     from logsleuth.ask import render_focused
     text, problems, _ = render_focused(Issue("x", "ERROR", 1, {"a"}), [()], None, "oops")
     assert "The model gave no explanation." in text and problems[0]["cited"] == []
+
+
+@pytest.mark.parametrize("kind, shown", [
+    ("focused", "took 40s-90s, expected under 30s"),
+    ("overview", "took 40s-90s, expected under 30s"),
+    ("incident", "took 52s, expected under 30s"),  # a single value can matter there
+])
+def test_background_and_overview_examples_show_the_real_range(kind, shown):
+    rows = [(None, "scheduler", "WARN", f"Job cleanup took {s}s, expected under 30s")
+            for s in (52, 60, 90, 40, 55)]
+    [issue] = build_issues(rows)
+    lines = issue_rows(issue)
+    text = build_messages("Is it on time?", [issue], [], lines, kind=kind)[1]["content"]
+    assert f"[1] -- scheduler WARN Job cleanup {shown}" in text
+    assert lines[0][3] == "Job cleanup took 52s, expected under 30s"  # the user's copy is untouched

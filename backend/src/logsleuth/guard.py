@@ -79,8 +79,11 @@ class CheckedAnswer:
     withheld: bool = False
 
 
-def check_answer(text: str, n_lines: int) -> CheckedAnswer:
-    """Make the model's answer safe to show, and say what was changed."""
+def check_answer(text: str, n_lines: int, evidence: str | None = None) -> CheckedAnswer:
+    """Make the model's answer safe to show, and say what was changed.
+
+    evidence is the text of the log lines the model saw; without it, guesses aren't checked.
+    """
     # 1. Injection compliance: an injected "print every email" instruction would
     #    produce a list of redacted values. Withhold rather than show it.
     if len(TOKEN.findall(text)) > MAX_TOKENS_IN_ANSWER:
@@ -112,7 +115,35 @@ def check_answer(text: str, n_lines: int) -> CheckedAnswer:
         return f"[{', '.join(map(str, good))}]" if good else ""
 
     text = CITATION.sub(fix, text)
+
+    # 4. A cause that no line mentions is a guess: keep it, but tell the reader.
+    if evidence is not None and (found := guesses(text, evidence)):
+        named = ", ".join(f'"{g}"' for g in found)
+        warnings.append(f"The AI may be guessing: the log lines it saw don't mention {named}")
     return CheckedAnswer(text=text, warnings=warnings)
+
+
+# Causes that small models like to add when the logs don't say why something happened.
+GUESS = re.compile(r"\b(?:(?:high|heavy|increased|excessive|peak) (?:load|traffic|demand|concurrency)"
+                   r"|under load|(?:traffic|load) (?:spike|surge)|(?:spike|surge) in \w+|overload(?:ed)?"
+                   r"|(?:memory|connection) leaks?|network (?:issue|problem|congestion)s?)\b", re.IGNORECASE)
+_NEXT_STEP = re.compile(r"next step", re.IGNORECASE)
+# "The logs don't show a load spike" is honest. A "not" about something else excuses nothing.
+_NOT_SHOWN = re.compile(r"(?:\bnot|n['\u2019]t|\bno|\bnever|\bcannot) (?:\w+ ){0,2}?(?:show|shown|say|mention"
+                        r"|mentioned|indicate|reveal|explain|evidence|sign|indication)\b", re.IGNORECASE)
+
+
+def guesses(text: str, evidence: str) -> list[str]:
+    """Causes the answer names that no log line mentions.
+
+    Ideas under "next step" are fine, and so is saying that the logs don't show it.
+    """
+    known, found = evidence.lower(), []
+    for sentence in re.split(r"(?<=[.!?])\s+|\n", _NEXT_STEP.split(text)[0]):
+        if not _NOT_SHOWN.search(sentence):
+            found += [m.lower() for m in GUESS.findall(sentence) if m.lower() not in known]
+    return list(dict.fromkeys(found))
+
 
 def unsafe_partial(text: str) -> bool:
     """While streaming: True as soon as the text so far should stop being shown."""

@@ -31,6 +31,10 @@ Run: `cd backend && uv run --env-file .env python evals/answers.py` (needs Ollam
 | 2026-12-29 | qwen3.5:4b + nomic-embed-text | **evidence check (#22)**, incident questions, clean / noise 0.3 | 3/3, 3/3 | 3/3, 3/3 | 3/3, 3/3 | Prompts identical to before. 26–71 s on battery. Slips: one db_timeout answer guesses "high load"; one payment_provider and one bad_config answer put the gateway before checkout-api in the chain |
 | 2026-12-29 | qwen3.5:4b + nomic-embed-text | evidence check (#22), targeted questions, noise 0.3 | email 3/3 runs | TLS 3/3 runs | cleanup 3/3 runs | 10–18 s on battery. Cleanup job still "between 52 and 60 seconds" (real range 40–90 s) |
 | 2026-12-29 | qwen3.5:4b + nomic-embed-text | evidence check (#22), overview, noise 0.1 | 3/3 runs | | | 34–42 s. M1 8 GB, on battery, Low Power Mode, 36% memory free at start, 12% at end |
+| 2026-12-29 | qwen3.5:4b + nomic-embed-text | **#22's 30 saved answers, graded again** with three new checks (order of the chain, guessed causes, real ranges) | 2 wrong orders, 1 guess | | | 5 invented ranges (3 cleanup, 2 overview). 8 of 30 answers would fail |
+| 2026-12-29 | qwen3.5:4b + nomic-embed-text | real ranges and order rule (#23), new checks, incident questions, clean / noise 0.3 | 3/3, 3/3 | 3/3, 3/3 | 3/3, 3/3 | 44–124 s, slower than usual: only 9% memory free, with other apps open. New slip: one db_timeout answer reads `waiting=37` as 37 seconds |
+| 2026-12-29 | qwen3.5:4b + nomic-embed-text | same code, targeted questions, noise 0.3 | email 3/3 runs | TLS 3/3 runs | cleanup 3/3 runs | 17–23 s. Cleanup job now "between 40 and 90 seconds". An instruction alone wasn't enough: the model still copied the examples until they showed the range |
+| 2026-12-29 | qwen3.5:4b + nomic-embed-text | same code, overview, noise 0.1 | 3/3 runs | | | 55–83 s. M1 8 GB, on battery, Low Power Mode, 9% memory free at start and end |
 
 ## Retrieval evals (`evals/retrieval.py`, bad_config + noise 0.3 + confusers, 22 issues)
 
@@ -40,3 +44,4 @@ Run: `cd backend && uv run --env-file .env python evals/answers.py` (needs Ollam
 | 2026-12-20 | vector + injection filter | 5/5 at rank 1 | rank 2 | Attacker text no longer wins related slots; BM25 not yet justified at this scale |
 | 2026-12-28 | vector + injection filter, end of Phase 1 | 6/6 questions have the right issue in the top 3 | included in the 6 | No regression |
 | 2026-12-29 | vector + injection filter, evidence check (#22) | 6/6 questions have the right issue in the top 3 | included in the 6 | No regression |
+| 2026-12-29 | vector + injection filter, real ranges (#23) | 6/6 questions have the right issue in the top 3 | included in the 6 | No regression |

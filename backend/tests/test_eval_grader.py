@@ -172,3 +172,30 @@ def test_route_is_checked_when_known():
     text = "The SMTP server timed out [1]."
     assert grade(text, 3, TARGETED[0], kind="focused")[0]["routed as expected"]
     assert not grade(text, 3, TARGETED[0], kind="incident")[0]["routed as expected"]
+
+
+# Mistakes in real answers that passed every check of the time (#22).
+def test_gateway_before_the_service_it_called_fails():
+    text = ("Root cause: PAYMENT_API_KEY is missing after deploying v2.3.1 [1].\nChain of events:\n"
+            "1. The `payments` service logged a FATAL error [1].\n"
+            "2. This caused the `gateway` service to return HTTP 500 errors [3].\n"
+            "3. The `checkout-api` service then reported that payments returned a 401 [2].\n")
+    good = text.replace("gateway", "X").replace("checkout-api", "gateway").replace("X", "checkout-api")
+    assert not grade(text, 9, SCENARIOS[2])[0]["chain of events in order"]
+    assert grade(good, 9, SCENARIOS[2])[0]["chain of events in order"]
+
+
+@pytest.mark.parametrize("text, ok", [
+    ("It takes between 52 and 60 seconds, expected 30 seconds [1].", False),
+    ("It takes between 40 and 90 seconds, expected 30 seconds [1].", True),
+    ("Cleanup took 40s-90s, expected under 30s [1].", True),
+    ("Cleanup exceeds the expected 30 seconds, at 14:30 and 14:43 [1].", True),
+])
+def test_ranges_must_be_real(text, ok):
+    from evals.answers import TARGETED
+    assert grade(text, 3, TARGETED[2], ranges=[[40, 90]])[0]["ranges are real"] is ok
+
+
+def test_guessed_cause_fails():
+    text = "The pool was exhausted, so inserts timed out [1], likely due to high load."
+    assert not grade(text, 3, SCENARIOS[0])[0]["no guessed causes"]

@@ -17,7 +17,8 @@ Rules:
 - Answer only from the log data. If the logs don't show the answer, say so.
 - Cite the numbered lines you rely on, like [3] or [3][7].
 - Values like <email:...> were redacted on purpose. Never guess or reconstruct them.
-- Only say one problem caused another when the logs show a link: the same request ID, or one starting right after the other in a connected service. Otherwise describe them separately. Don't speculate about load, saturation or cascading failures unless a log line says so.
+- Only say one problem caused another when the logs show a link: the same request ID, or one starting right after the other in a connected service. Otherwise describe them separately. Don't speculate about load, saturation or cascading failures unless a log line says so. If the logs don't show why the first problem happened, say exactly that instead of guessing.
+- The numbered lines are only a few examples. For how long, how much or how many, use only the range given "across all lines", never one made from the examples.
 - {format}"""
 
 # One format per kind of question. The code picks it, because a small model follows
@@ -28,7 +29,10 @@ FORMATS = {
                  "marked background were already happening before the incident: leave them out "
                  "of the chain of events unless the question is about them. The impact must come "
                  "from the problem you are explaining: its own lines, or lines the logs link to "
-                 "it. Never give another problem's errors as its impact."),
+                 "it. Never give another problem's errors as its impact. Order the chain of "
+                 "events by who called whom, even if the times are equal: first the service "
+                 "where the problem began, then the service that called it and reported its "
+                 "error, and last the one that answered the user, such as a gateway."),
     # Counts, times and order are written by code; the model only explains (as JSON).
     "overview": ("For each numbered problem in ALL PROBLEMS, give its likely cause in one or two "
                  "sentences, based only on that problem's own log lines (listed with it), and cite "
@@ -76,6 +80,8 @@ def format_issue(i: Issue) -> str:
     label = f"({i.phase}) " if i.phase else ""
     text = (f"- {label}{i.count}x {i.level} [{', '.join(sorted(i.services))}] "
             f"first seen {stamp(i.first_seen)}, last seen {stamp(i.last_seen)}: {i.template}")
+    if i.ranges:
+        text += f"\n  across all {i.count} lines: {', '.join(i.ranges)}"
     for d in i.also_seen_in:
         text += (f"\n  same requests also logged by [{', '.join(sorted(d.services))}] "
                  f"{d.count}x: {d.template}")
@@ -108,6 +114,16 @@ def _with_lines(issues: list[Issue], lines: list[tuple]) -> str:
                      for i in issues) or "(none)"
 
 
+def _lines_with_ranges(issues: list[Issue], lines: list[tuple]) -> list[tuple]:
+    shown = list(lines)
+    for issue in issues:
+        for n in own_lines(issue, lines):
+            ts, service, level, message = lines[n - 1]
+            if level == issue.level:
+                shown[n - 1] = (ts, service, level, issue.with_ranges(message))
+    return shown
+
+
 def build_messages(question: str, suspects: list[Issue], related: list[Issue],
                    lines: list[tuple], onset: datetime | None = None,
                    kind: str | None = None) -> list[dict]:
@@ -119,7 +135,12 @@ def build_messages(question: str, suspects: list[Issue], related: list[Issue],
     tag = f"logs-{secrets.token_hex(4)}"  # random per request, so it can't be faked
     open_, close = f"<{tag}>", f"</{tag}>"
     kind = kind or question_kind(question)
-    line_text = "\n".join(f"[{n}] {format_line(r)}" for n, r in enumerate(lines, 1))
+    shown = lines
+    if kind != "incident":
+        # Told the real range, a small model still quotes the values it sees in the
+        # examples. So it sees the range there too. The user still sees the real lines.
+        shown = _lines_with_ranges(suspects, lines)
+    line_text = "\n".join(f"[{n}] {format_line(r)}" for n, r in enumerate(shown, 1))
     if kind == "focused":
         # Only the issue asked about: the incident isn't shown, so it can't be blamed.
         issue_text = f"THE ISSUE THE QUESTION IS ABOUT:\n{_with_lines(suspects, lines)}"

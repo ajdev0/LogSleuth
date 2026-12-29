@@ -252,6 +252,8 @@ def render_focused(issue: Issue, lines: list[tuple], onset: datetime | None, rep
     text = (f"**`{issue.template}`**\n"
             f"{issue.count}× {issue.level} in {services}, first seen {stamp(issue.first_seen)}, "
             f"last seen {stamp(issue.last_seen)} (UTC)")
+    if issue.ranges:
+        text += f"\nAcross all {issue.count} lines: {', '.join(issue.ranges)}"
     if issue.phase == "background" and onset:
         text += (f"\nBackground: already happening since {stamp(issue.first_seen)}, before the "
                  f"incident that started {stamp(onset)}")
@@ -294,6 +296,10 @@ def render_overview(problems: list[Issue], lines: list[tuple], reply: str):
     return "\n\n".join(parts), checks
 
 
+def _evidence(lines: list[tuple]) -> str:
+    return "\n".join(r[3] for r in lines)
+
+
 def _complete(p: Prepared) -> Answer:
     model_text = ""
     if p.kind == "overview":
@@ -306,7 +312,7 @@ def _complete(p: Prepared) -> Answer:
         text, problems, model_text = render_focused(p.problems[0], p.lines, p.onset, reply)
     else:
         text, problems = llm.chat(p.messages), []
-    checked = check_answer(text, len(p.lines))  # after: fixes or withholds
+    checked = check_answer(text, len(p.lines), _evidence(p.lines))  # after: fixes or withholds
     return Answer(text=checked.text, lines=p.lines, warnings=checked.warnings, problems=problems,
                   kind=p.kind, model_text=model_text)
 
@@ -323,10 +329,11 @@ def stream_answer(p: Prepared) -> Iterator[dict]:
         result = _complete(p)
         yield {"type": "final", "answer": result.text, "warnings": result.warnings}
     else:
-        yield from stream_tokens(p.messages, len(p.lines))
+        yield from stream_tokens(p.messages, len(p.lines), _evidence(p.lines))
 
 
-def stream_tokens(messages: list[dict], n_lines: int) -> Iterator[dict]:
+def stream_tokens(messages: list[dict], n_lines: int,
+                  evidence: str | None = None) -> Iterator[dict]:
     """Yield token events as the model writes, then one final guard-checked answer.
 
     The final event replaces the streamed text, because some checks (like
@@ -339,5 +346,5 @@ def stream_tokens(messages: list[dict], n_lines: int) -> Iterator[dict]:
         if unsafe_partial(text):
             break  # leaving the loop also closes the connection to Ollama
         yield {"type": "token", "text": piece}
-    checked = check_answer(text, n_lines)
+    checked = check_answer(text, n_lines, evidence)
     yield {"type": "final", "answer": checked.text, "warnings": checked.warnings}

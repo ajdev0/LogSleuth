@@ -22,6 +22,9 @@ from logsleuth.guard import check_scope
 # split one problem into thousands of "issues". Collapse them to their type.
 TOKEN = re.compile(r"<([a-z_]+):[0-9a-f]+>")
 REQ_ID = re.compile(r"\br-[0-9a-f]{8}\b")
+# A measured value and the word before it: "took 52s", "dropped to 63%".
+MEASURE = re.compile(r"\b(\w{1,40})[ =:]{1,3}(\d{1,9}(?:\.\d{1,3})?)(ms|s|%)(?![\w%])")
+MAX_MEASURES = 10  # per issue, so odd messages can't fill the memory
 
 
 def normalize(message: str) -> str:
@@ -49,6 +52,33 @@ class Issue:
     # Incident questions: "background", "started with the incident" or
     # "started after the incident began". Set by code from the estimated onset.
     phase: str = ""
+    # (word before, unit) -> [lines with it, lowest, highest], over every line, not the examples.
+    measures: dict[tuple[str, str], list] = field(default_factory=dict)
+
+    def add_measures(self, message: str) -> None:
+        found = {(word, unit): (float(number), f"{number}{unit}")
+                 for word, number, unit in MEASURE.findall(message)}
+        for key, value in found.items():
+            if key in self.measures:
+                m = self.measures[key]
+                m[0], m[1], m[2] = m[0] + 1, min(m[1], value), max(m[2], value)
+            elif len(self.measures) < MAX_MEASURES:
+                self.measures[key] = [1, value, value]
+
+    @property
+    def ranges(self) -> list[str]:
+        """Values that vary, such as "took 40s-90s". Only those present in every line."""
+        return list(self._varying().values())
+
+    def _varying(self) -> dict[tuple[str, str], str]:
+        return {(word, unit): f"{word} {low[1]}-{high[1]}"
+                for (word, unit), (n, low, high) in self.measures.items()
+                if n == self.count and low[0] != high[0]}
+
+    def with_ranges(self, message: str) -> str:
+        """The message with each varying value replaced by its range over all lines."""
+        varying = self._varying()
+        return MEASURE.sub(lambda m: varying.get((m[1], m[3]), m[0]), message)
 
 
 def build_issues(rows: Iterable[tuple]) -> list[Issue]:
@@ -67,6 +97,7 @@ def build_issues(rows: Iterable[tuple]) -> list[Issue]:
                                   Issue(template="", level=level, sample=message))
         issue.count += 1
         issue.projects.add(project)
+        issue.add_measures(message)
         if service:
             issue.services.add(service)
         if ts:
