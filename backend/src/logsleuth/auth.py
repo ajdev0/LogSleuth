@@ -17,7 +17,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel
 
-from logsleuth import accounts
+from logsleuth import accounts, audit
 from logsleuth.access import Action, can
 
 COOKIE = "logsleuth_session"
@@ -191,8 +191,13 @@ def login(body: LoginIn, request: Request, response: Response):
     with closing(accounts.connect()) as con:
         user = accounts.check_login(con, body.email, body.password)
         if user is None:
+            # What was typed isn't kept if it is no account: it could be a password.
+            typed = body.email.strip().lower()
+            audit.record(con, typed if accounts.has_account(con, typed) else "unknown account",
+                         "login_failed")
             # The same answer for an unknown email, so nobody can find out who has an account.
             raise HTTPException(status_code=401, detail="Wrong email or password.")
+        audit.record(con, user.email, "login")
         if old := request.cookies.get(COOKIE):
             accounts.end_session(con, old)
         token = accounts.start_session(con, user)
@@ -211,5 +216,6 @@ def login(body: LoginIn, request: Request, response: Response):
 def logout(response: Response, session: Annotated[Session, Depends(require_session)]):
     """End this session, on the server too."""
     with closing(accounts.connect()) as con:
+        audit.record(con, session.user.email, "logout")
         accounts.end_session(con, session.token)
     response.delete_cookie(COOKIE, path="/", httponly=True, samesite="strict")

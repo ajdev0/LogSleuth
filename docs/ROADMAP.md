@@ -65,13 +65,13 @@ Access control (before the upload UI):
   - [x] Sign-in endpoints: login, logout, sessions, CSRF protection, waiting after wrong passwords (#18)
   - [x] Login page; every page and endpoint needs a login (#19)
   - [ ] Invite links and managing members (last, once the limits below are in place)
-- [ ] Projects and roles: Admin, Member, Ingest token
+- [x] Projects and roles: Admin, Member, Ingest token
   - [x] Projects, Admin and Member, and a project switcher (#21)
-  - [ ] Ingest token
+  - [x] Ingest token: create, list and revoke (#24). The upload endpoint will accept it
 - [x] One authorization function: `can(user, action, project)` (#21)
 - [x] Project scope in every storage query, `--project`, and `logsleuth migrate` for existing databases (#20)
 - [x] The AI runs as the user, with a fail-closed evidence scope check (#22)
-- [ ] Audit log
+- [x] Audit log (#24)
 - [x] Isolation test in CI (#22)
 
 Upload:
@@ -191,3 +191,4 @@ Insert speed didn't change as the table grew from 0 to 200k rows.
 | 2026-12-29 | #21 | Roles, `can()`, endpoints per project, project switcher, `create-project` | every project endpoint refuses people without a role |
 | 2026-12-29 | #22 | The AI never gets lines from another project; isolation test in CI | prompts unchanged; 30/30 answers, 6/6 retrieval |
 | 2026-12-29 | #23 | AI answers: real ranges, services in the right order, guesses flagged; stricter evals | 30/30 answers under stricter checks, 6/6 retrieval |
+| 2026-12-29 | #24 | Audit log of sign-ins, questions, uploads and access changes; ingest tokens | 11 new tests |

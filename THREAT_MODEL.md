@@ -49,6 +49,9 @@ Log files ──► [ingest: parse + redact] ──► DuckDB ──► [retriev
 | Another website acts in the user's name (CSRF) | The cookie is `SameSite=Strict`, and changes need a header tied to the session. Login accepts only JSON, which other sites can't send | `auth.py` |
 | Password guessing | After 5 wrong tries for an account from one address, waits grow from 30 seconds to 15 minutes; 20 tries per address across accounts | `auth.Throttle` |
 | Finding out who has an account | Unknown emails and wrong passwords get the same answer after the same slow check | `accounts.check_login` |
+| Nobody can tell who asked, uploaded or changed access | An audit log, written before the action finishes: what can't be recorded doesn't happen. The database refuses to change or delete entries | `audit.py`, `tests/test_audit.py` |
+| The audit log collects personal data or passwords | Questions and file names are masked first. An email typed at login is kept only if it is an account, because people type passwords there by mistake | `audit.mask`, `auth.login` |
+| A leaked ingest token | It can only send logs to one project, never read. Only its hash is stored, and revoking it works at once. The `lsi_` prefix makes it easy to find in code | `access.can`, `accounts.py` |
 | Someone opens a project they weren't added to | `can()` decides every request from one table of rules, and unknown combinations are refused. A test calls every project endpoint as people without a role | `access.py`, `tests/test_access.py` |
 | Finding out which projects exist | A project without access and a missing one get the same "not found" | `auth.allowed` |
 | The owner reads projects unnoticed | The owner has no reading rights by default, only in the first project and in ones they create | `access.py` |
@@ -84,6 +87,7 @@ Log files ──► [ingest: parse + redact] ──► DuckDB ──► [retriev
 ## Residual risks
 
 - **Guessing from many addresses at once is not limited.** A limit per account alone would let anyone lock the owner out. The 15-character minimum makes such guessing impractical. Counts are kept in memory, so a restart clears them.
+- **The audit log isn't protected from the server's own operator.** Whoever can write to `accounts.db` directly can remove the triggers and the entries. Names in questions aren't masked, as in logs. Commands are recorded as "terminal", without a person.
 - **Prompt-injection defenses are not complete.** Tagging and system rules reduce risk but no prompt technique is fully reliable. The impact is limited because the model has no tools and can only write text, and its output is checked.
 - **Streaming can briefly show text before a check catches it.** The guard runs after every piece and stops early, and the final checked answer replaces what was streamed. Because the model never receives raw data, the realistic exposure is limited to redacted tokens.
 - **Pattern-based detection will miss new formats.** The benchmark measures known formats only.

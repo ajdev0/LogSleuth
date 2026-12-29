@@ -11,7 +11,7 @@ from typing import Annotated
 
 import typer
 
-from logsleuth import accounts, migrate, store
+from logsleuth import accounts, audit, migrate, store
 from logsleuth.ask import answer
 from logsleuth.guard import PromptBlocked, ScopeError, check_scope
 from logsleuth.issues import current_issues
@@ -59,6 +59,11 @@ def _stop_on_scope_error():
         raise typer.Exit(2) from e
 
 
+def _record(action: str, project: str, detail: str) -> None:
+    with closing(accounts.connect()) as con:
+        audit.record(con, audit.TERMINAL, action, project, detail)
+
+
 def _files(paths: list[Path]):
     """Expand folders into the log files inside them."""
     for p in paths:
@@ -99,6 +104,8 @@ def _ingest_file(con, project: str, pipeline: Pipeline, path: Path, run_id: str,
                                  run_id)
         if n:  # empty files all have the same content, so don't remember them
             store.record_file(con, project, sha256, path.name, run_id, n)
+            # Before the lines are committed: if this fails, the file isn't stored either.
+            _record("upload", project, f"{audit.mask(path.name)}, {n} lines, sha256 {sha256}")
     typer.echo(f"{path.name}: {n} lines{' (replaced)' if before else ''}")
     return n
 
@@ -180,6 +187,7 @@ def trace(request_id: str, project: Project = store.DEFAULT_PROJECT):
 def ask(question: str, project: Project = store.DEFAULT_PROJECT):
     """Ask a question about your logs, answered by a local LLM."""
     con = _open(read_only=True)
+    _record("ask", project, audit.mask(question))
     try:
         result = answer(con, project, question)
     except (PromptBlocked, ScopeError) as e:
@@ -224,6 +232,54 @@ def create_project(name: str):
         typer.echo(str(e), err=True)
         raise typer.Exit(1) from e
     typer.echo(f'Project "{name}" created. Load logs with `logsleuth ingest --project {name}`.')
+
+
+@contextmanager
+def _accounts():
+    """The accounts file, for a command. Problems are shown as a message."""
+    try:
+        with closing(accounts.connect()) as con:
+            yield con
+    except accounts.AccountError as e:
+        typer.echo(str(e), err=True)
+        raise typer.Exit(1) from e
+
+
+@app.command()
+def create_token(name: str, project: Project = store.DEFAULT_PROJECT):
+    """Create an ingest token: it lets a program send logs to one project, and never read."""
+    with _accounts() as con, accounts.transaction(con):
+        token, secret = accounts.create_token(con, project, name)
+        audit.record(con, audit.TERMINAL, "create_token", project, f"{name} ({token.token_id})")
+    typer.echo(f'Token "{name}" for project "{project}". It is shown only now, so save it:\n'
+               f"{secret}")
+
+
+@app.command()
+def tokens(project: Project = store.DEFAULT_PROJECT):
+    """List a project's ingest tokens."""
+    with _accounts() as con:
+        for token, created_at in accounts.list_tokens(con, project):
+            typer.echo(f"{token.token_id}  {created_at}  {token.name}")
+
+
+@app.command()
+def revoke_token(token_id: str, project: Project = store.DEFAULT_PROJECT):
+    """Stop an ingest token from working, at once."""
+    with _accounts() as con, accounts.transaction(con):
+        token = accounts.revoke_token(con, project, token_id)
+        audit.record(con, audit.TERMINAL, "revoke_token", project, f"{token.name} ({token_id})")
+    typer.echo(f'Token "{token.name}" no longer works.')
+
+
+@app.command("audit")
+def audit_command(project: Annotated[str | None, typer.Option(
+                      help="Only this project. Everything if left out.")] = None,
+                  limit: Annotated[int, typer.Option(min=1)] = 50):
+    """Show who signed in, asked, uploaded or changed access, newest first."""
+    with _accounts() as con:
+        for e in audit.recent(con, project, limit):
+            typer.echo(f"{e.at}  {e.actor}  {e.action}  {e.project or '-'}  {e.detail}".rstrip())
 
 
 @app.command("migrate")

@@ -8,7 +8,7 @@ from __future__ import annotations
 import sqlite3
 from enum import StrEnum
 
-from logsleuth.accounts import User
+from logsleuth.accounts import IngestToken, User
 
 
 class Action(StrEnum):
@@ -31,11 +31,14 @@ ROLES = {
 OWNER = {Action.MANAGE_PEOPLE, Action.CREATE_PROJECT, Action.CREATE_ACCOUNT}
 
 
-def can(con: sqlite3.Connection, user: User, action: Action, project: str | None = None) -> bool:
+def can(con: sqlite3.Connection, user: User | IngestToken, action: Action,
+        project: str | None = None) -> bool:
     """Whether the user may do this, in this project. Anything not allowed above is refused.
 
     Asked again for every request, so a removed role stops working at once.
     """
+    if isinstance(user, IngestToken):
+        return action is Action.UPLOAD and project == user.project  # sends logs, never reads
     if user.is_owner and action in OWNER:
         return True
     row = con.execute("SELECT role FROM memberships WHERE user_id = ? AND project_id = ?",

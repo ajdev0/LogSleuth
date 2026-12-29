@@ -88,6 +88,8 @@ uv run logsleuth issues
 uv run logsleuth search timeout --level error
 uv run logsleuth trace r-1c80317f
 uv run --env-file .env logsleuth ask "Why did checkout fail?"
+uv run logsleuth audit --project shop                         # who asked, uploaded or changed access
+uv run logsleuth create-token vector --project shop           # lets a program send logs, never read them
 ```
 
 **Updating from a version without projects:** run `logsleuth migrate` once (with Docker: `docker compose exec backend logsleuth migrate`). It makes a backup, then moves your logs into the project `default`. Until then LogSleuth stops and names this command. A database made before the privacy fixes of 28 December 2026 may still hold unmasked values, so load those logs again instead.
@@ -196,7 +198,7 @@ The principle: **code does the facts, the model explains**, and constraints are 
 - **Overview and focused answers don't stream.** The model replies in JSON (a schema enforced by Ollama) so code can write the counts and times; half-finished JSON isn't readable, so the evidence shows first and the whole answer appears when it's done.
 - **Routing depends on the onset estimate and on retrieval.** If the wrong issue is closest to the question, or nothing is background, the question gets the incident format.
 - **Overview questions are recognized by phrases** ("most frequent", "top errors", "summary"…). Other wordings get the incident format.
-- **Single-user design.** No login yet, and a long AI request holds a database connection.
+- **Only the owner has an account for now.** Inviting other people is the next step. A long AI request holds a database connection.
 
 ## Roadmap
 
